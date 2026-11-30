@@ -155,6 +155,14 @@ class TestModes:
         assert game.time > before
         assert game.balls == []
 
+    def test_s_mode_accepts_new_strings(self):
+        game = _game()
+        game.enter_mode(False, 1280, 720)
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        assert string in game.strings
+        assert game.balls == []
+        assert game.remove_nearest(310, 410, 40) is string
+
 
 class TestEndpointGrabber:
     def test_grabs_and_holds_one_endpoint(self):

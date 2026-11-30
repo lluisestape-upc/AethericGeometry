@@ -52,7 +52,7 @@ _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
-    "STRINGPLAY": ("Move a fingertip across or near a string  ·  pinch an endpoint to stretch", ""),
+    "STRINGPLAY": ("Right pinch draws  ·  left erases  ·  open hand plucks", ""),
     "STRINGBALL": ("Right draws  ·  left erases  ·  pinch crosshair = drop", ""),
 }
 

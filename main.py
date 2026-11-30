@@ -441,10 +441,11 @@ def main():
                             grab[0], grab[1], point[0], point[1], W, H)
                         grabbed[tag] = grab
 
-                # S performs on fixed strings; B also draws and erases.
+                # Drawing and erasing work in both S and B; endpoint grabbing
+                # has already claimed any hand that started on an endpoint.
                 draw_hand = None
                 erase_hand = None
-                if ball_enabled and not spawn_consumed:
+                if not spawn_consumed:
                     if rh is not None and lh is not None:
                         draw_hand = None if "R" in grabbed else rh
                         erase_hand = None if "L" in grabbed else lh
@@ -764,8 +765,8 @@ def main():
                     string_game.enter_mode(False, W, H)
                     reset_string_session()
                     synth.set_params(False, [], waveform)
-                    log.info("STRING PLAY ON — open hand plucks; "
-                             "pinch an endpoint to stretch; B for ball")
+                    log.info("STRING PLAY ON — right pinch draws; left "
+                             "erases; open hand plucks; pinch endpoint to stretch")
             elif key == ord("b"):
                 if string_mode and ball_enabled:
                     string_mode = False
