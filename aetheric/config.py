@@ -42,12 +42,14 @@ _DEFAULTS: dict = {
         "midi_port": None,
     },
     "stringball": {
-        "gravity": 1500.0, "restitution": 0.72, "ball_radius": 12.0,
+        "gravity": 900.0, "restitution": 0.72, "ball_radius": 12.0,
         "max_strings": 12, "min_length": 50.0,
         "root_note": "A3", "scale": "pentatonic_major",
         "lo_hz": 130.81, "hi_hz": 1046.50,
         "hit_cooldown": 0.08, "min_impact": 80.0,
-        "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 55.0,
+        "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 0.0,
+        "spawn_interval": 2.0, "max_balls": 5, "fall_speed": 0.75,
+        "spawn_grab_radius": 60.0,
         "pluck_decay": 0.9, "max_voices": 8,
         "draw_close": 0.55, "draw_open": 0.85,
         "erase_close": 0.70, "erase_open": 1.00, "erase_radius": 64.0,
@@ -206,6 +208,10 @@ STRINGBALL_MIN_IMPACT   = float(_cfg["stringball"]["min_impact"])
 STRINGBALL_SPAWN_X      = float(_cfg["stringball"]["spawn_x"])
 STRINGBALL_SPAWN_Y      = float(_cfg["stringball"]["spawn_y"])
 STRINGBALL_SPAWN_JITTER = float(_cfg["stringball"]["spawn_jitter"])
+STRINGBALL_SPAWN_INTERVAL = float(_cfg["stringball"]["spawn_interval"])
+STRINGBALL_MAX_BALLS    = int(_cfg["stringball"]["max_balls"])
+STRINGBALL_FALL_SPEED   = float(_cfg["stringball"]["fall_speed"])
+STRINGBALL_SPAWN_GRAB_RADIUS = float(_cfg["stringball"]["spawn_grab_radius"])
 STRINGBALL_PLUCK_DECAY  = float(_cfg["stringball"]["pluck_decay"])
 STRINGBALL_MAX_VOICES   = int(_cfg["stringball"]["max_voices"])
 STRINGBALL_DRAW_CLOSE   = float(_cfg["stringball"]["draw_close"])

@@ -103,10 +103,14 @@ A small music game layered over the instrument. It uses the same camera and skel
 |---|---|
 | Right-hand pinch, drag, release | Draw one straight string; its height sets its pitch |
 | Left hand hover, pinch, release | Delete the highlighted string |
-| Ball falling from the top crosshair | Falls under gravity; bounces off strings |
+| Pinch the crosshair and drag | Move the drop point anywhere on screen |
+| Balls dropping every `spawn_interval` | Up to `max_balls` at once; bounce off strings |
 | First contact with a string | Plays that string's note; impact speed sets velocity |
+| `[` / `]` | Slow down / speed up the fall |
 | `X` | Delete the string nearest the drawing hand |
 | `B` | Leave the game and return to the gesture states |
+
+Balls are released on a timer (default every 2 s, up to 5 at once) from the crosshair. Pinching within `spawn_grab_radius` of the crosshair drags it; the next balls fall from the new point, with no random jitter by default. Fall speed starts at `fall_speed` (0.75×) and `[` / `]` adjust it in 0.1 steps between 0.25× and 2.0×. The combo resets when the last ball falls, not when any single ball is lost.
 
 **Drawing, step by step:** pinch thumb and index together (the normalised distance has to drop below `draw_close`, 0.55), drag at least `min_length` (50 px), then open the hand past `draw_open` (0.85) to commit. The line's endpoint is the last position seen *while pinched*; opening the fingers moves the index tip, so it is not used as the endpoint. If MediaPipe drops the hand during the stroke, the last valid line is committed after three frames instead of being discarded.
 
@@ -124,6 +128,7 @@ Pitch is quantised to the configured scale, so lines drawn at random heights sti
 | `m` | Toggle mirror | `1`–`7` | Select effect directly |
 | `r` | Start / stop WAV recording | `z` `x` `c` `v` | Sine / saw / square / triangle |
 | `b` | Toggle string-ball game | `x` (in game) | Delete nearest string |
+| `[` / `]` (in game) | Slower / faster ball fall | | |
 
 ---
 
@@ -332,7 +337,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (222 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (230 passing, 1 platform skip).
 
 ---
 

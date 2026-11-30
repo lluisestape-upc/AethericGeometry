@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .tuning import (
     freq_to_note, nearest_scale_freq, note_to_hz, pitch_from_norm, scale_steps,
@@ -71,6 +71,7 @@ class Ball:
     vx: float = 0.0
     vy: float = 0.0
     radius: float = 12.0
+    trail: list[tuple[float, float]] = field(default_factory=list)
 
 
 @dataclass
@@ -97,7 +98,11 @@ class BallGameConfig:
     min_impact: float = 80.0
     spawn_x: float = 0.5
     spawn_y: float = 0.08
-    spawn_jitter: float = 55.0
+    spawn_jitter: float = 0.0
+    spawn_interval: float = 2.0
+    max_balls: int = 5
+    fall_speed: float = 0.75
+    spawn_grab_radius: float = 60.0
     pluck_decay: float = 0.9
     substep: float = 1.0 / 240.0
     max_substeps: int = 12
@@ -113,54 +118,79 @@ class StringBallGame:
         self._rng = rng or random.Random()
 
         self.strings: list[String] = []
-        self.ball = Ball(radius=self.cfg.ball_radius)
+        self.balls: list[Ball] = []
+        self.spawn_point: tuple[float, float] | None = None
         self.events: list[NoteEvent] = []
         self.ripples: list[Ripple] = []
-        self.trail: list[tuple[float, float]] = []
         self.score = 0
         self.combo = 0
         self.best_combo = 0
         self.misses = 0
         self.time = 0.0
+        self._fall_speed = max(0.25, min(2.0, float(self.cfg.fall_speed)))
 
         self._next_uid = 1
         self._accum = 0.0
+        self._spawn_timer = 0.0
         self._W = 1280
         self._H = 720
-        self._spawned = False
 
     # ── Setup ────────────────────────────────────────────────────────────────
     def reset(self, W: int, H: int) -> None:
         self._W, self._H = int(W), int(H)
         self.strings.clear()
+        self.balls.clear()
         self.events.clear()
         self.ripples.clear()
-        self.trail.clear()
         self.score = 0
         self.combo = 0
         self.best_combo = 0
         self.misses = 0
         self.time = 0.0
         self._accum = 0.0
+        self._spawn_timer = 0.0
+        if self.spawn_point is None:
+            self.spawn_point = (W * self.cfg.spawn_x, H * self.cfg.spawn_y)
+        else:
+            self.set_spawn(self.spawn_point[0], self.spawn_point[1], W, H)
         self._spawn_ball()
-        self._spawned = True
 
     def clear_strings(self) -> None:
         self.strings.clear()
 
+    @property
+    def fall_speed(self) -> float:
+        return self._fall_speed
+
+    def adjust_speed(self, delta: float) -> float:
+        """Change the fall-speed multiplier, clamped to a playable range."""
+        self._fall_speed = max(0.25, min(2.0, self._fall_speed + float(delta)))
+        return self._fall_speed
+
+    def set_spawn(self, x: float, y: float, W: int, H: int) -> None:
+        self._W, self._H = int(W), int(H)
+        r = self.cfg.ball_radius
+        self.spawn_point = (
+            max(r, min(W - r, float(x))),
+            max(r, min(H - r, float(y))),
+        )
+
     def _spawn_ball(self) -> None:
+        if len(self.balls) >= self.cfg.max_balls:
+            return
         W, H = self._W, self._H
         r = self.cfg.ball_radius
         jitter = self.cfg.spawn_jitter
-        self.ball = Ball(
-            x=max(r, min(W - r, W * self.cfg.spawn_x
-                         + self._rng.uniform(-jitter, jitter))),
-            y=H * self.cfg.spawn_y,
+        if self.spawn_point is None:
+            self.spawn_point = (W * self.cfg.spawn_x, H * self.cfg.spawn_y)
+        sx, sy = self.spawn_point
+        self.balls.append(Ball(
+            x=max(r, min(W - r, sx + self._rng.uniform(-jitter, jitter))),
+            y=max(r, min(H - r, sy + self._rng.uniform(-jitter, jitter))),
             vx=self._rng.uniform(-jitter, jitter) * 0.5,
             vy=0.0,
             radius=r,
-        )
-        self.trail.clear()
+        ))
 
     # ── Strings ──────────────────────────────────────────────────────────────
     def add_string(self, a: tuple[float, float], b: tuple[float, float],
@@ -208,16 +238,25 @@ class StringBallGame:
 
     # ── Simulation ───────────────────────────────────────────────────────────
     def update(self, dt: float, W: int, H: int) -> list[NoteEvent]:
-        """Advance the simulation by one video frame; return this frame's hits."""
+        """Advance one video frame; spawn, simulate and expire balls."""
         self._W, self._H = int(W), int(H)
-        if not self._spawned:
-            self._spawn_ball()
-            self._spawned = True
+        if self.spawn_point is None:
+            self.reset(W, H)
 
         self.events = []
         dt = max(0.0, min(0.1, float(dt)))
-        self._accum += dt
 
+        interval = max(0.1, float(self.cfg.spawn_interval))
+        self._spawn_timer += dt
+        if (len(self.balls) < self.cfg.max_balls
+                and self._spawn_timer >= interval):
+            self._spawn_timer -= interval
+            self._spawn_ball()
+            if len(self.balls) >= self.cfg.max_balls:
+                # Do not bank a burst of spawns while the cap is reached.
+                self._spawn_timer = min(self._spawn_timer, interval)
+
+        self._accum += dt
         steps = 0
         while self._accum >= self.cfg.substep and steps < self.cfg.max_substeps:
             self._step(self.cfg.substep)
@@ -228,73 +267,75 @@ class StringBallGame:
             ripple.age += dt
         self.ripples = [r for r in self.ripples if r.age < r.life]
 
-        self.trail.append((self.ball.x, self.ball.y))
-        if len(self.trail) > 18:
-            self.trail.pop(0)
-
-        if self.ball.y > H + self.ball.radius * 3:
-            self.misses += 1
-            self.combo = 0
-            self._spawn_ball()
+        for ball in list(self.balls):
+            ball.trail.append((ball.x, ball.y))
+            if len(ball.trail) > 18:
+                ball.trail.pop(0)
+            if ball.y > H + ball.radius * 3:
+                self.balls.remove(ball)
+                self.misses += 1
+                if not self.balls:
+                    self.combo = 0
 
         return list(self.events)
 
     def _step(self, dt: float) -> None:
         self.time += dt
         W, H = self._W, self._H
-        ball = self.ball
+        gravity = self.cfg.gravity * self._fall_speed
 
-        ball.vy += self.cfg.gravity * dt
-        ball.x += ball.vx * dt
-        ball.y += ball.vy * dt
+        for ball in self.balls:
+            ball.vy += gravity * dt
+            ball.x += ball.vx * dt
+            ball.y += ball.vy * dt
 
-        r = ball.radius
-        if ball.x < r:
-            ball.x = r
-            ball.vx = abs(ball.vx) * self.cfg.restitution
-        elif ball.x > W - r:
-            ball.x = W - r
-            ball.vx = -abs(ball.vx) * self.cfg.restitution
-        if ball.y < r:
-            ball.y = r
-            ball.vy = abs(ball.vy) * self.cfg.restitution
+            r = ball.radius
+            if ball.x < r:
+                ball.x = r
+                ball.vx = abs(ball.vx) * self.cfg.restitution
+            elif ball.x > W - r:
+                ball.x = W - r
+                ball.vx = -abs(ball.vx) * self.cfg.restitution
+            if ball.y < r:
+                ball.y = r
+                ball.vy = abs(ball.vy) * self.cfg.restitution
 
-        for string in self.strings:
-            cx, cy, distance = string.closest(ball.x, ball.y)
-            clearance = r + string.thickness * 0.5
-            if distance >= clearance:
-                continue
+            for string in self.strings:
+                cx, cy, distance = string.closest(ball.x, ball.y)
+                clearance = r + string.thickness * 0.5
+                if distance >= clearance:
+                    continue
 
-            if distance < 1e-6:
-                nx, ny = 0.0, -1.0
-            else:
-                nx = (ball.x - cx) / distance
-                ny = (ball.y - cy) / distance
+                if distance < 1e-6:
+                    nx, ny = 0.0, -1.0
+                else:
+                    nx = (ball.x - cx) / distance
+                    ny = (ball.y - cy) / distance
 
-            # Separate first, then reflect only if moving into the string.
-            ball.x = cx + nx * (clearance + 0.5)
-            ball.y = cy + ny * (clearance + 0.5)
-            vn = ball.vx * nx + ball.vy * ny
-            if vn < 0.0:
-                ball.vx -= (1.0 + self.cfg.restitution) * vn * nx
-                ball.vy -= (1.0 + self.cfg.restitution) * vn * ny
-                ball.vx *= 0.995
-                ball.vy *= 0.995
+                # Separate first, then reflect only if moving into the string.
+                ball.x = cx + nx * (clearance + 0.5)
+                ball.y = cy + ny * (clearance + 0.5)
+                vn = ball.vx * nx + ball.vy * ny
+                if vn < 0.0:
+                    ball.vx -= (1.0 + self.cfg.restitution) * vn * nx
+                    ball.vy -= (1.0 + self.cfg.restitution) * vn * ny
+                    ball.vx *= 0.995
+                    ball.vy *= 0.995
 
-            impact = abs(vn)
-            if (impact >= self.cfg.min_impact
-                    and self.time - string.last_hit >= self.cfg.hit_cooldown):
-                string.last_hit = self.time
-                velocity = max(0.25, min(1.0, impact / 900.0))
-                event = NoteEvent(
-                    uid=string.uid, freq=string.freq, note=string.note,
-                    velocity=velocity, impact=impact, point=(cx, cy),
-                )
-                self.events.append(event)
-                self.ripples.append(Ripple(cx, cy, string.note))
-                self.score += 1
-                self.combo += 1
-                self.best_combo = max(self.best_combo, self.combo)
+                impact = abs(vn)
+                if (impact >= self.cfg.min_impact
+                        and self.time - string.last_hit >= self.cfg.hit_cooldown):
+                    string.last_hit = self.time
+                    velocity = max(0.25, min(1.0, impact / 900.0))
+                    event = NoteEvent(
+                        uid=string.uid, freq=string.freq, note=string.note,
+                        velocity=velocity, impact=impact, point=(cx, cy),
+                    )
+                    self.events.append(event)
+                    self.ripples.append(Ripple(cx, cy, string.note))
+                    self.score += 1
+                    self.combo += 1
+                    self.best_combo = max(self.best_combo, self.combo)
 
 
 class StringDrawer:
@@ -416,3 +457,48 @@ class StringEraser:
             self._pinching = False
             return True
         return False
+
+
+class SpawnDragger:
+    """Pinch the drop-point crosshair and drag it anywhere on screen.
+
+    A pinch only grabs the point when it starts within ``grab_radius`` of the
+    marker, so ordinary drawing pinches never move the drop point.  The new
+    point is reported every frame while held; release leaves it where it was.
+    """
+
+    def __init__(self, grab_radius: float = 60.0, close_below: float = 0.55,
+                 open_above: float = 0.85):
+        if open_above <= close_below:
+            raise ValueError("open_above must exceed close_below")
+        self._grab_radius = max(0.0, float(grab_radius))
+        self._close = float(close_below)
+        self._open = float(open_above)
+        self._dragging = False
+
+    @property
+    def dragging(self) -> bool:
+        return self._dragging
+
+    def reset(self) -> None:
+        self._dragging = False
+
+    def update(self, point: tuple[float, float] | None,
+               pinch: float | None,
+               spawn: tuple[float, float] | None):
+        """Return ``(dragging, new_spawn_point)`` for this frame."""
+        if point is None or pinch is None or spawn is None:
+            self.reset()
+            return False, None
+
+        if not self._dragging:
+            distance = math.hypot(point[0] - spawn[0], point[1] - spawn[1])
+            if pinch < self._close and distance <= self._grab_radius:
+                self._dragging = True
+                return True, point
+            return False, None
+
+        if pinch > self._open:
+            self._dragging = False
+            return False, None
+        return True, point

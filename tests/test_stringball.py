@@ -5,7 +5,8 @@ import random
 import pytest
 
 from aetheric.stringball import (
-    Ball, BallGameConfig, StringBallGame, StringDrawer, StringEraser,
+    Ball, BallGameConfig, SpawnDragger, StringBallGame, StringDrawer,
+    StringEraser,
 )
 from aetheric.tuning import (
     nearest_scale_freq, note_to_hz, scale_steps,
@@ -61,7 +62,7 @@ class TestPhysics:
     def test_collision_plays_a_note_and_bounces(self):
         game = _game()
         string = game.add_string((300, 400), (900, 400), 1280, 720)
-        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+        game.balls = [Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)]
 
         for _ in range(20):
             game._step(1.0 / 240.0)
@@ -70,32 +71,107 @@ class TestPhysics:
         event = game.events[0]
         assert event.uid == string.uid
         assert event.velocity > 0.0
-        assert game.ball.vy < 0.0          # reflected upwards
+        assert game.balls[0].vy < 0.0      # reflected upwards
         assert game.score >= 1
         assert game.combo >= 1
 
     def test_same_string_has_a_cooldown(self):
         game = _game(hit_cooldown=0.08)
         game.add_string((300, 400), (900, 400), 1280, 720)
-        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+        game.balls = [Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)]
         for _ in range(20):
             game._step(1.0 / 240.0)
         count = len(game.events)
         assert count >= 1
 
-        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+        game.balls = [Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)]
         for _ in range(5):
             game._step(1.0 / 240.0)
         assert len(game.events) == count
 
-    def test_miss_respawns_and_resets_combo(self):
+    def test_miss_removes_the_ball_and_resets_combo_when_empty(self):
         game = _game()
         game.combo = 5
-        game.ball.y = 720 + 200
+        game.balls[0].y = 720 + 200
         game.update(1.0 / 30.0, 1280, 720)
         assert game.misses == 1
         assert game.combo == 0
-        assert game.ball.y < 720
+        assert game.balls == []
+
+    def test_losing_one_ball_keeps_the_combo_alive(self):
+        game = _game()
+        game.balls = [Ball(y=720 + 200), Ball(y=100)]
+        game.combo = 5
+        game.update(1.0 / 30.0, 1280, 720)
+        assert game.misses == 1
+        assert game.combo == 5
+        assert len(game.balls) == 1
+
+
+class TestSpawning:
+    def test_new_balls_drop_periodically(self):
+        game = _game(spawn_interval=0.5, max_balls=5)
+        assert len(game.balls) == 1
+        for _ in range(32):                     # just over 0.5 s at 60 fps
+            game.update(1.0 / 60.0, 1280, 720)
+        assert len(game.balls) >= 2
+
+    def test_ball_count_is_capped(self):
+        game = _game(spawn_interval=0.1, max_balls=2)
+        for _ in range(120):
+            game.update(1.0 / 60.0, 1280, 720)
+        assert len(game.balls) <= 2
+
+    def test_drop_point_moves_the_spawn(self):
+        game = _game()
+        game.set_spawn(300, 200, 1280, 720)
+        game.balls.clear()
+        game._spawn_ball()
+        ball = game.balls[0]
+        assert ball.x == pytest.approx(300, abs=1)
+        assert ball.y == pytest.approx(200, abs=1)
+
+    def test_drop_point_is_clamped_to_the_frame(self):
+        game = _game()
+        game.set_spawn(-100, 9999, 1280, 720)
+        assert game.spawn_point[0] == game.cfg.ball_radius
+        assert game.spawn_point[1] == 720 - game.cfg.ball_radius
+
+    def test_speed_is_adjustable_and_clamped(self):
+        game = _game(fall_speed=0.75)
+        assert game.fall_speed == pytest.approx(0.75)
+        game.adjust_speed(-10)
+        assert game.fall_speed == pytest.approx(0.25)
+        game.adjust_speed(10)
+        assert game.fall_speed == pytest.approx(2.0)
+
+    def test_lower_speed_falls_less_in_the_same_time(self):
+        slow = _game(fall_speed=0.5)
+        fast = _game(fall_speed=1.0)
+        for game in (slow, fast):
+            game.balls = [Ball(x=600, y=100, vx=0.0, vy=0.0, radius=10.0)]
+            game._step(1.0 / 60.0)
+        assert slow.balls[0].y < fast.balls[0].y
+
+
+class TestSpawnDragger:
+    def test_grabs_only_near_the_marker_and_drags_until_release(self):
+        dragger = SpawnDragger(grab_radius=50, close_below=0.55,
+                               open_above=0.85)
+        assert dragger.update((500, 500), 0.40, (100, 100)) == (False, None)
+        assert dragger.dragging is False
+
+        dragging, point = dragger.update((100, 120), 0.40, (100, 100))
+        assert dragging is True
+        assert point == (100, 120)
+        assert dragger.dragging is True
+
+        dragging, point = dragger.update((250, 300), 0.40, (100, 100))
+        assert dragging is True
+        assert point == (250, 300)
+
+        assert dragger.update((250, 300), 1.00, (100, 100)) == (False, None)
+        assert dragger.dragging is False
 
 
 class TestRemoval:

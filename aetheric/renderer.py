@@ -51,7 +51,7 @@ _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
-    "STRINGBALL": ("Right pinch draws  ·  left: hover, pinch, release to erase", ""),
+    "STRINGBALL": ("Pinch crosshair = drop point  ·  [ ] speed  ·  right pinch draws", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
@@ -326,7 +326,7 @@ _ball_hud_cache = ui.TileCache()
 
 def draw_stringball(img, game, preview, W: int, H: int,
                     hover_uid=None, erase_point=None, erase_radius: float = 0.0,
-                    erasing: bool = False):
+                    erasing: bool = False, spawn_dragging: bool = False):
     """Strings, ball, trail, hit ripples and the score panel.
 
     ``hover_uid`` is the string the left hand would delete right now; it gets
@@ -366,19 +366,30 @@ def draw_stringball(img, game, preview, W: int, H: int,
                  _ACCENT_BGR, 2, cv2.LINE_AA)
         cv2.circle(img, (int(ax), int(ay)), 5, _ACCENT_BGR, 1, cv2.LINE_AA)
 
-    # ── fixed drop point ────────────────────────────────────────────────────
-    sx = int(W * game.cfg.spawn_x)
-    sy = int(H * game.cfg.spawn_y)
-    cv2.line(img, (sx - 12, sy), (sx + 12, sy), NEAR_WHITE, 1, cv2.LINE_AA)
-    cv2.line(img, (sx, sy - 12), (sx, sy + 12), NEAR_WHITE, 1, cv2.LINE_AA)
-    cv2.circle(img, (sx, sy), 4, TEXT_DIM, 1, cv2.LINE_AA)
+    # ── drop point (pinch it to drag) ───────────────────────────────────────
+    if game.spawn_point is not None:
+        sx, sy = int(game.spawn_point[0]), int(game.spawn_point[1])
+        marker = _ACCENT_BGR if spawn_dragging else NEAR_WHITE
+        cv2.line(img, (sx - 14, sy), (sx + 14, sy), marker, 1, cv2.LINE_AA)
+        cv2.line(img, (sx, sy - 14), (sx, sy + 14), marker, 1, cv2.LINE_AA)
+        cv2.circle(img, (sx, sy), 5, marker, 1, cv2.LINE_AA)
+        if spawn_dragging:
+            cv2.circle(img, (sx, sy), 12, marker, 1, cv2.LINE_AA)
 
-    # ── trail ───────────────────────────────────────────────────────────────
-    n = len(game.trail)
-    for i, (tx, ty) in enumerate(game.trail):
-        radius = max(1, int(2 + 5 * i / max(1, n - 1)))
-        cv2.circle(img, (int(tx), int(ty)), radius, _ACCENT_BGR, -1,
-                   cv2.LINE_AA)
+    # ── balls and trails ────────────────────────────────────────────────────
+    for ball in game.balls:
+        n = len(ball.trail)
+        for i, (tx, ty) in enumerate(ball.trail):
+            radius = max(1, int(2 + 5 * i / max(1, n - 1)))
+            cv2.circle(img, (int(tx), int(ty)), radius, _ACCENT_BGR, -1,
+                       cv2.LINE_AA)
+        bx = int(ball.x)
+        by = int(ball.y)
+        r = max(4, int(ball.radius))
+        cv2.circle(img, (bx, by), r + 3, NEAR_WHITE, 1, cv2.LINE_AA)
+        cv2.circle(img, (bx, by), r, NEON_PINK, -1, cv2.LINE_AA)
+        cv2.circle(img, (bx - max(2, r // 3), by - max(2, r // 3)),
+                   max(2, r // 4), (255, 255, 255), -1, cv2.LINE_AA)
 
     # ── hit ripples ─────────────────────────────────────────────────────────
     for ripple in game.ripples:
@@ -387,19 +398,12 @@ def draw_stringball(img, game, preview, W: int, H: int,
         cv2.circle(img, (int(ripple.x), int(ripple.y)), radius,
                    NEON_CYAN, max(1, int(3 * (1.0 - t))), cv2.LINE_AA)
 
-    # ── ball ────────────────────────────────────────────────────────────────
-    bx = int(game.ball.x)
-    by = int(game.ball.y)
-    r = max(4, int(game.ball.radius))
-    cv2.circle(img, (bx, by), r + 3, NEAR_WHITE, 1, cv2.LINE_AA)
-    cv2.circle(img, (bx, by), r, NEON_PINK, -1, cv2.LINE_AA)
-    cv2.circle(img, (bx - max(2, r // 3), by - max(2, r // 3)),
-               max(2, r // 4), (255, 255, 255), -1, cv2.LINE_AA)
-
     # ── score panel ─────────────────────────────────────────────────────────
     m = ui.metrics(H)
-    pw, ph = m.px(220), m.px(78)
-    key = (H, game.score, game.combo, game.best_combo, len(game.strings))
+    pw, ph = m.px(220), m.px(100)
+    speed_key = round(game.fall_speed, 1)
+    key = (H, game.score, game.combo, game.best_combo, len(game.strings),
+           speed_key, len(game.balls))
     cached = _ball_hud_cache.get(key)
     if cached is None:
         o = ui.Overlay(pw, ph)
@@ -421,6 +425,10 @@ def draw_stringball(img, game, preview, W: int, H: int,
         o.text(pw - m.px(16), m.px(42), f"{len(game.strings)} STRINGS",
                size=m.px(10), kind="label", fill=ui.MUTED, anchor="rm",
                tracking=m.px(0.6))
+        o.text(m.px(16), m.px(78),
+               f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS",
+               size=m.px(9), kind="label", fill=ui.FAINT,
+               alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.8))
         cached = _ball_hud_cache.put(key, o.rasterize())
     ui.blit_array(img, cached, W - pw - m.px(20), m.px(20))
 
@@ -443,7 +451,7 @@ def _shape_caption(value: float) -> str:
     pair is what makes a morph knob playable: you can see you are three
     quarters of the way from triangle into sawtooth without stopping to listen.
     """
-    from synth import WAVE_RAMP
+    from .synth import WAVE_RAMP
 
     pos = max(0.0, min(1.0, float(value))) * (len(WAVE_RAMP) - 1)
     low = int(pos)

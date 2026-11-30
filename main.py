@@ -43,7 +43,7 @@ from aetheric.renderer import (
 )
 from aetheric.audio_map import compute_poly_sound
 from aetheric.stringball import (
-    BallGameConfig, StringBallGame, StringDrawer, StringEraser,
+    BallGameConfig, StringBallGame, StringDrawer, StringEraser, SpawnDragger,
 )
 from aetheric.synth import (
     SynthEngine, EFFECT_ORDER, quantize_pentatonic, pitch_from_norm, freq_to_note,
@@ -57,7 +57,9 @@ from aetheric.config import (
     STRINGBALL_MAX_STRINGS, STRINGBALL_MIN_LENGTH, STRINGBALL_ROOT_NOTE,
     STRINGBALL_SCALE, STRINGBALL_LO_HZ, STRINGBALL_HI_HZ,
     STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_SPAWN_X,
-    STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_PLUCK_DECAY,
+    STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_SPAWN_INTERVAL,
+    STRINGBALL_MAX_BALLS, STRINGBALL_FALL_SPEED, STRINGBALL_SPAWN_GRAB_RADIUS,
+    STRINGBALL_PLUCK_DECAY,
     STRINGBALL_MAX_VOICES, STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN,
     STRINGBALL_ERASE_CLOSE, STRINGBALL_ERASE_OPEN, STRINGBALL_ERASE_RADIUS,
     STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
@@ -224,6 +226,9 @@ def main():
         hit_cooldown=STRINGBALL_HIT_COOLDOWN,
         min_impact=STRINGBALL_MIN_IMPACT, spawn_x=STRINGBALL_SPAWN_X,
         spawn_y=STRINGBALL_SPAWN_Y, spawn_jitter=STRINGBALL_SPAWN_JITTER,
+        spawn_interval=STRINGBALL_SPAWN_INTERVAL,
+        max_balls=STRINGBALL_MAX_BALLS, fall_speed=STRINGBALL_FALL_SPEED,
+        spawn_grab_radius=STRINGBALL_SPAWN_GRAB_RADIUS,
         pluck_decay=STRINGBALL_PLUCK_DECAY, substep=STRINGBALL_SUBSTEP,
         max_substeps=STRINGBALL_MAX_SUBSTEPS,
     ))
@@ -232,6 +237,10 @@ def main():
         min_length=STRINGBALL_MIN_LENGTH,
     )
     string_eraser = StringEraser(
+        close_below=STRINGBALL_ERASE_CLOSE, open_above=STRINGBALL_ERASE_OPEN,
+    )
+    string_dragger = SpawnDragger(
+        grab_radius=STRINGBALL_SPAWN_GRAB_RADIUS,
         close_below=STRINGBALL_ERASE_CLOSE, open_above=STRINGBALL_ERASE_OPEN,
     )
     last_frame_t = time.time()
@@ -330,30 +339,59 @@ def main():
             if string_mode:
                 synth.set_params(False, [], waveform)
 
+                # Pinching within range of the crosshair drags the drop point.
+                # This is checked before drawing so the marker is grabbable
+                # without starting a string.
+                spawn_consumed = False
+                pointer = rh or lh
+                if pointer is not None:
+                    pointer_point = mid(lm_px(pointer, THUMB, W, H),
+                                        lm_px(pointer, INDEX, W, H))
+                    pointer_pinch = measure_hand(
+                        _landmark_map(pointer, W, H))["pinch"]
+                    was_dragging = string_dragger.dragging
+                    dragging, new_spawn = string_dragger.update(
+                        pointer_point, pointer_pinch, string_game.spawn_point)
+                    if dragging:
+                        if not was_dragging:
+                            string_drawer.cancel()
+                            string_eraser.reset()
+                        if new_spawn is not None:
+                            string_game.set_spawn(
+                                new_spawn[0], new_spawn[1], W, H)
+                        spawn_consumed = True
+                    elif was_dragging:
+                        # Release frame: do not also start drawing/erasing.
+                        spawn_consumed = True
+                else:
+                    string_dragger.reset()
+
                 # Two hands: right draws, left erases.  One hand: pinch near a
                 # string to erase it, pinch in empty space to draw.  That keeps
                 # single-hand use possible without losing the left-hand eraser.
                 draw_hand = None
                 erase_hand = None
-                if rh is not None and lh is not None:
-                    draw_hand, erase_hand = rh, lh
-                elif rh is not None or lh is not None:
-                    hand = rh if rh is not None else lh
-                    probe_pinch = measure_hand(
-                        _landmark_map(hand, W, H))["pinch"]
-                    probe_point = mid(lm_px(hand, THUMB, W, H),
-                                      lm_px(hand, INDEX, W, H))
-                    probe_hover = string_game.nearest(
-                        probe_point[0], probe_point[1], STRINGBALL_ERASE_RADIUS)
-                    if string_drawer.drawing:
-                        draw_hand = hand
-                    elif string_eraser.pinching:
-                        erase_hand = hand
-                    elif (probe_hover is not None
-                          and probe_pinch < STRINGBALL_ERASE_CLOSE):
-                        erase_hand = hand
-                    else:
-                        draw_hand = hand
+                if not spawn_consumed:
+                    if rh is not None and lh is not None:
+                        draw_hand, erase_hand = rh, lh
+                    elif rh is not None or lh is not None:
+                        hand = rh if rh is not None else lh
+                        probe_pinch = measure_hand(
+                            _landmark_map(hand, W, H))["pinch"]
+                        probe_point = mid(lm_px(hand, THUMB, W, H),
+                                          lm_px(hand, INDEX, W, H))
+                        probe_hover = string_game.nearest(
+                            probe_point[0], probe_point[1],
+                            STRINGBALL_ERASE_RADIUS)
+                        if string_drawer.drawing:
+                            draw_hand = hand
+                        elif string_eraser.pinching:
+                            erase_hand = hand
+                        elif (probe_hover is not None
+                              and probe_pinch < STRINGBALL_ERASE_CLOSE):
+                            erase_hand = hand
+                        else:
+                            draw_hand = hand
 
                 if draw_hand is not None:
                     tip = lm_px(draw_hand, INDEX, W, H)
@@ -565,6 +603,7 @@ def main():
                     erase_point=string_erase_point,
                     erase_radius=STRINGBALL_ERASE_RADIUS,
                     erasing=string_eraser.pinching,
+                    spawn_dragging=string_dragger.dragging,
                 )
             else:
                 if state == "IDLE":
@@ -615,6 +654,7 @@ def main():
                 string_mode = not string_mode
                 string_drawer.cancel()
                 string_eraser.reset()
+                string_dragger.reset()
                 synth.release_hold()
                 synth.clear_plucks()
                 for det in knob_dets.values():
@@ -633,8 +673,8 @@ def main():
                 if string_mode:
                     string_game.reset(W, H)
                     synth.set_params(False, [], waveform)
-                    log.info("STRING BALL ON — right draws; left: hover, "
-                             "pinch, release to erase; X deletes nearest")
+                    log.info("STRING BALL ON — right draws; left erases; "
+                             "pinch crosshair to move drop; [ ] speed")
                 else:
                     string_game.clear_strings()
                     synth.set_params(False, [], waveform)
@@ -654,6 +694,12 @@ def main():
                         log.info("No string within reach.")
                     else:
                         log.info("Removed string %s", removed.note)
+            elif key == ord("[") and string_mode:
+                speed = string_game.adjust_speed(-0.1)
+                log.info("Fall speed %.2fx", speed)
+            elif key == ord("]") and string_mode:
+                speed = string_game.adjust_speed(0.1)
+                log.info("Fall speed %.2fx", speed)
             elif key == ord("r"):
                 if not recording:
                     synth.start_recording()
