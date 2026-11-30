@@ -58,7 +58,7 @@ from aetheric.config import (
     STRINGBALL_MAX_STRINGS, STRINGBALL_MIN_LENGTH, STRINGBALL_ROOT_NOTE,
     STRINGBALL_SCALE, STRINGBALL_LO_HZ, STRINGBALL_HI_HZ,
     STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_PLUCK_MIN_SPEED,
-    STRINGBALL_ENDPOINT_GRAB_RADIUS,
+    STRINGBALL_PLUCK_RADIUS, STRINGBALL_ENDPOINT_GRAB_RADIUS,
     STRINGBALL_SPAWN_X,
     STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_SPAWN_INTERVAL,
     STRINGBALL_MAX_BALLS, STRINGBALL_FALL_SPEED, STRINGBALL_SPAWN_GRAB_RADIUS,
@@ -230,6 +230,7 @@ def main():
         hit_cooldown=STRINGBALL_HIT_COOLDOWN,
         min_impact=STRINGBALL_MIN_IMPACT,
         pluck_min_speed=STRINGBALL_PLUCK_MIN_SPEED,
+        pluck_radius=STRINGBALL_PLUCK_RADIUS,
         spawn_x=STRINGBALL_SPAWN_X,
         spawn_y=STRINGBALL_SPAWN_Y, spawn_jitter=STRINGBALL_SPAWN_JITTER,
         spawn_interval=STRINGBALL_SPAWN_INTERVAL,
@@ -507,8 +508,7 @@ def main():
                             or (tag == "R" and string_drawer.drawing)
                             or (tag == "L" and string_eraser.pinching)
                             or (spawn_consumed and pointer_tag == tag))
-                    if (pinch > STRINGBALL_DRAW_OPEN and not busy
-                            and prev is not None):
+                    if not busy and prev is not None:
                         speed = dist(prev, tip) / max(frame_dt, 1e-3)
                         if speed >= STRINGBALL_PLUCK_MIN_SPEED:
                             hand_events.extend(

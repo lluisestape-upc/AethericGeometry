@@ -106,6 +106,13 @@ class TestPluck:
         assert game.pluck_path((600, 300), (600, 500), speed=50) == []
         assert game.pluck_path((600, 300), (600, 350), speed=400) == []
 
+    def test_brushing_close_to_a_string_plucks(self):
+        game = _game(pluck_radius=18.0)
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        events = game.pluck_path((600, 380), (600, 390), speed=300)
+        assert len(events) == 1
+        assert events[0].uid == string.uid
+
     def test_pluck_cooldown(self):
         game = _game()
         game.add_string((300, 400), (900, 400), 1280, 720)

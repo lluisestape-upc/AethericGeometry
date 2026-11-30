@@ -110,7 +110,8 @@ class BallGameConfig:
     hi_hz: float = 1046.50
     hit_cooldown: float = 0.08
     min_impact: float = 80.0
-    pluck_min_speed: float = 150.0
+    pluck_min_speed: float = 100.0
+    pluck_radius: float = 18.0
     spawn_x: float = 0.5
     spawn_y: float = 0.08
     spawn_jitter: float = 0.0
@@ -311,6 +312,13 @@ class StringBallGame:
         events: list[NoteEvent] = []
         for string in self.strings:
             point = segment_intersection(prev, cur, string.a, string.b)
+            if point is None:
+                # A fingertip that brushes close to the string without fully
+                # crossing it still counts as a pluck; touching is what most
+                # people actually do.
+                cx, cy, distance = string.closest(cur[0], cur[1])
+                if distance <= self.cfg.pluck_radius:
+                    point = (cx, cy)
             if point is None:
                 continue
             event = self._pluck(string, point, speed)

@@ -102,14 +102,15 @@ A performance surface over the same strings you draw in B. S and B share one boa
 
 | Gesture / key | Effect |
 |---|---|
-| Open hand / finger sweeping across a string | Pluck it: note, sparks and a line flare |
+| Move an index fingertip across or close to a string | Pluck it: note, sparks and a line flare |
+| Brush within `pluck_radius` at speed | Also counts as a pluck; you do not need to fully open the hand |
 | Pinch an endpoint within `endpoint_grab_radius` | Drag that end; with two hands you can hold both ends |
 | Move an endpoint | Length and midpoint height change the pitch; shorter and higher = higher |
 | `X` | Delete the string nearest the hand |
 | `B` | Switch to the ball game, keeping the strings |
 | `S` | Leave the string board and return to the gesture states |
 
-Pitch is quantised, so random dragging still fits the scale; crossing a boundary changes the note and its colour. The fire is visual: every pluck spawns sparks in the string's colour with a warm ember core, and the line flares white for a moment.
+Pitch is quantised, so random dragging still fits the scale; crossing a boundary changes the note and its colour. The fire is visual: every pluck spawns sparks in the string's colour with a warm ember core, the line flares white, and it wobbles briefly. Plucking uses the **index fingertip**: moving it across a string, or within `pluck_radius`, above `pluck_min_speed` triggers a note. You do not need a fully open hand; a pinch that is already grabbing, drawing, or erasing is excluded.
 
 ### BALL (`B`)
 The same board plus falling balls. The hands can still pluck and stretch strings; the ball adds rhythm.
@@ -354,7 +355,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (245 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (246 passing, 1 platform skip).
 
 ---
 

@@ -68,7 +68,8 @@ stringball:
   hi_hz:          1046.50    # note at the top
   hit_cooldown:   0.08       # seconds before the same string can fire again
   min_impact:     80.0       # px/s; slower contacts bounce but do not sound
-  pluck_min_speed: 150.0     # px/s hand speed needed to pluck by hand
+  pluck_min_speed: 100.0     # px/s fingertip speed needed to pluck by hand
+  pluck_radius:   18.0       # fingertip this close to a string can pluck it
   endpoint_grab_radius: 44.0 # pinch this close to an endpoint to drag it
   spawn_x:        0.50       # initial drop point, fraction of frame size
   spawn_y:        0.08
