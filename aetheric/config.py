@@ -43,7 +43,7 @@ _DEFAULTS: dict = {
     },
     "stringball": {
         "gravity": 1500.0, "restitution": 0.72, "ball_radius": 12.0,
-        "max_strings": 12, "min_length": 70.0,
+        "max_strings": 12, "min_length": 50.0,
         "root_note": "A3", "scale": "pentatonic_major",
         "lo_hz": 130.81, "hi_hz": 1046.50,
         "hit_cooldown": 0.08, "min_impact": 80.0,

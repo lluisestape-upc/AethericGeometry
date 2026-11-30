@@ -108,7 +108,11 @@ A small music game layered over the instrument. It uses the same camera and skel
 | `X` | Delete the string nearest the drawing hand |
 | `B` | Leave the game and return to the gesture states |
 
-**Erasing, step by step:** the roles are fixed — right hand draws, left hand erases. Move the left hand so the point between thumb and index is within about 64 px of a line. The line turns white and a circle shows the erase radius. Pinch thumb to index: the line turns red (armed). Release the pinch to delete it. If you move away before releasing, nothing is deleted. Holding the pinch never deletes repeatedly — it is the release that commits. If no line highlights, the pinch point is too far away; move closer or raise `erase_radius` / `erase_close` in `config.yaml`. With only one hand visible, that hand keeps its fixed role; use `X` to delete the nearest string.
+**Drawing, step by step:** pinch thumb and index together (the normalised distance has to drop below `draw_close`, 0.55), drag at least `min_length` (50 px), then open the hand past `draw_open` (0.85) to commit. The line's endpoint is the last position seen *while pinched*; opening the fingers moves the index tip, so it is not used as the endpoint. If MediaPipe drops the hand during the stroke, the last valid line is committed after three frames instead of being discarded.
+
+**Erasing, step by step:** with both hands visible, right draws and left erases. Move the left hand so the point between thumb and index is within about 64 px of a line. The line turns white and a circle shows the erase radius. Pinch thumb to index: the line turns red (armed). Release the pinch to delete it. If you move away before releasing, nothing is deleted. Holding the pinch never deletes repeatedly — it is the release that commits.
+
+**Only one hand visible:** pinch in empty space to draw, or pinch near a highlighted line to erase it. The one hand is not locked to a single role. If no line highlights, the pinch point is too far away; move closer or raise `erase_radius` / `erase_close` in `config.yaml`.
 
 Pitch is quantised to the configured scale, so lines drawn at random heights still fit together. The ball loses a combo and respawns when it falls off the bottom.
 
@@ -328,7 +332,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (221 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (222 passing, 1 platform skip).
 
 ---
 

@@ -160,6 +160,16 @@ class TestStringDrawer:
         assert committed == ((100, 100), (300, 100))
         assert drawer.drawing is False
 
+    def test_release_uses_the_last_pinched_point(self):
+        drawer = StringDrawer(close_below=0.60, open_above=0.90,
+                              min_length=50.0)
+        drawer.update((100, 100), 0.40)
+        drawer.update((300, 100), 0.40)
+        # The hand opens at a different place; the line must end where the
+        # preview showed it, not at the open-hand fingertip.
+        committed = drawer.update((500, 500), 1.00)
+        assert committed == ((100, 100), (300, 100))
+
     def test_short_stroke_is_discarded(self):
         drawer = StringDrawer(close_below=0.60, open_above=0.90,
                               min_length=50.0)
@@ -167,8 +177,12 @@ class TestStringDrawer:
         drawer.update((110, 100), 0.40)
         assert drawer.update((110, 100), 1.00) is None
 
-    def test_lost_hand_cancels(self):
-        drawer = StringDrawer()
+    def test_hand_loss_commits_after_three_frames(self):
+        drawer = StringDrawer(close_below=0.60, open_above=0.90,
+                              min_length=50.0)
         drawer.update((100, 100), 0.40)
+        drawer.update((300, 100), 0.40)
         assert drawer.update(None, None) is None
+        assert drawer.update(None, None) is None
+        assert drawer.update(None, None) == ((100, 100), (300, 100))
         assert drawer.drawing is False

@@ -330,9 +330,31 @@ def main():
             if string_mode:
                 synth.set_params(False, [], waveform)
 
-                # Right hand draws; left hand erases.  The roles are fixed so
-                # losing one hand never silently turns the other into a pen.
-                draw_hand = rh
+                # Two hands: right draws, left erases.  One hand: pinch near a
+                # string to erase it, pinch in empty space to draw.  That keeps
+                # single-hand use possible without losing the left-hand eraser.
+                draw_hand = None
+                erase_hand = None
+                if rh is not None and lh is not None:
+                    draw_hand, erase_hand = rh, lh
+                elif rh is not None or lh is not None:
+                    hand = rh if rh is not None else lh
+                    probe_pinch = measure_hand(
+                        _landmark_map(hand, W, H))["pinch"]
+                    probe_point = mid(lm_px(hand, THUMB, W, H),
+                                      lm_px(hand, INDEX, W, H))
+                    probe_hover = string_game.nearest(
+                        probe_point[0], probe_point[1], STRINGBALL_ERASE_RADIUS)
+                    if string_drawer.drawing:
+                        draw_hand = hand
+                    elif string_eraser.pinching:
+                        erase_hand = hand
+                    elif (probe_hover is not None
+                          and probe_pinch < STRINGBALL_ERASE_CLOSE):
+                        erase_hand = hand
+                    else:
+                        draw_hand = hand
+
                 if draw_hand is not None:
                     tip = lm_px(draw_hand, INDEX, W, H)
                     pinch = measure_hand(_landmark_map(draw_hand, W, H))["pinch"]
@@ -343,7 +365,6 @@ def main():
                 if committed is not None:
                     string_game.add_string(committed[0], committed[1], W, H)
 
-                erase_hand = lh
                 if erase_hand is not None:
                     # The pinch point is the midpoint of thumb and index: the
                     # index tip itself moves as the fingers close.

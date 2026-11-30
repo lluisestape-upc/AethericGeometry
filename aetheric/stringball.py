@@ -316,6 +316,7 @@ class StringDrawer:
         self._drawing = False
         self._start: tuple[float, float] | None = None
         self._last: tuple[float, float] | None = None
+        self._missed = 0
 
     @property
     def drawing(self) -> bool:
@@ -331,13 +332,37 @@ class StringDrawer:
         self._drawing = False
         self._start = None
         self._last = None
+        self._missed = 0
+
+    def _commit(self):
+        start, end = self._start, self._last
+        self.cancel()
+        if start is None or end is None:
+            return None
+        if math.hypot(end[0] - start[0], end[1] - start[1]) < self._min_length:
+            return None
+        return start, end
 
     def update(self, tip: tuple[float, float] | None, pinch: float | None):
-        """Feed one frame; return ``(a, b)`` when a stroke is committed."""
+        """Feed one frame; return ``(a, b)`` when a stroke is committed.
+
+        The endpoint is the last position seen while pinched, not the position
+        of the open hand on the release frame — opening the fingers moves the
+        index tip and would otherwise shorten or skew the line.
+
+        A hand that disappears mid-stroke gets three frames of grace before the
+        last valid stroke is committed.  MediaPipe occasionally drops a frame
+        exactly when the hand starts to open, and cancel-on-first-miss made
+        otherwise complete lines vanish.
+        """
         if tip is None or pinch is None:
-            self.cancel()
+            if self._drawing:
+                self._missed += 1
+                if self._missed >= 3:
+                    return self._commit()
             return None
 
+        self._missed = 0
         x, y = float(tip[0]), float(tip[1])
         if not self._drawing:
             if pinch < self._close:
@@ -347,14 +372,7 @@ class StringDrawer:
             return None
 
         if pinch > self._open:
-            start = self._start
-            end = (x, y)
-            self.cancel()
-            if start is None:
-                return None
-            if math.hypot(end[0] - start[0], end[1] - start[1]) < self._min_length:
-                return None
-            return start, end
+            return self._commit()
 
         self._last = (x, y)
         return None
