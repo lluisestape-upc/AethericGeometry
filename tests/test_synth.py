@@ -233,6 +233,29 @@ class TestShapeMorph:
         assert eng.get_effect("shape") == pytest.approx(0.8)
 
 
+# ── Pluck layer (string-ball game) ───────────────────────────────────────────
+class TestPluckLayer:
+    @staticmethod
+    def _engine():
+        from aetheric.synth import SynthEngine
+        return SynthEngine(pluck_voices=4)
+
+    def test_pluck_is_audible_with_the_gesture_path_silent(self):
+        eng = self._engine()
+        eng.set_params(False, [], "SIN")
+        eng.pluck(220.0, 1.0, decay_s=0.5)
+        out = np.zeros((512, 1), dtype=np.float32)
+        eng._callback(out, 512, None, None)
+        assert np.max(np.abs(out)) > 0.0
+        assert np.isfinite(out).all()
+
+    def test_clear_plucks_silences(self):
+        eng = self._engine()
+        eng.pluck(220.0, 1.0, decay_s=0.5)
+        eng.clear_plucks()
+        assert eng.active_plucks == 0
+
+
 # ── Hold ──────────────────────────────────────────────────────────────────────
 class TestHold:
     @staticmethod

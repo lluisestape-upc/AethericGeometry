@@ -1,0 +1,125 @@
+"""Unit tests for the line-ball physics and drawing gesture."""
+import math
+import random
+
+import pytest
+
+from aetheric.stringball import (
+    Ball, BallGameConfig, StringBallGame, StringDrawer,
+)
+from aetheric.tuning import (
+    nearest_scale_freq, note_to_hz, scale_steps,
+)
+
+
+def _game(**overrides):
+    cfg = BallGameConfig(spawn_jitter=0.0, **overrides)
+    game = StringBallGame(cfg, rng=random.Random(0))
+    game.reset(1280, 720)
+    return game
+
+
+class TestScaleHelpers:
+    def test_note_to_hz(self):
+        assert note_to_hz("A4") == pytest.approx(440.0)
+        assert note_to_hz("C4") == pytest.approx(261.6255653, rel=1e-6)
+        assert note_to_hz("A#3") == pytest.approx(note_to_hz("Bb3"))
+
+    def test_nearest_scale_freq_stays_on_the_scale(self):
+        root = note_to_hz("A3")
+        steps = scale_steps("pentatonic_major")
+        for freq in (110.0, 180.0, 260.0, 500.0, 900.0):
+            note = nearest_scale_freq(freq, root, steps)
+            semis = round(12.0 * math.log2(note / root))
+            assert semis % 12 in steps
+
+
+class TestStrings:
+    def test_pitch_follows_height(self):
+        game = _game()
+        low = game.add_string((300, 600), (900, 600), 1280, 720)
+        high = game.add_string((300, 200), (900, 200), 1280, 720)
+        assert low is not None and high is not None
+        assert high.freq > low.freq
+        assert 0 <= high.pitch_class < 12
+        assert high.note
+
+    def test_short_strokes_are_ignored(self):
+        game = _game(min_length=70.0)
+        assert game.add_string((100, 100), (120, 100), 1280, 720) is None
+
+    def test_oldest_string_is_dropped_at_the_limit(self):
+        game = _game(max_strings=2)
+        first = game.add_string((100, 100), (400, 100), 1280, 720)
+        game.add_string((100, 200), (400, 200), 1280, 720)
+        game.add_string((100, 300), (400, 300), 1280, 720)
+        assert len(game.strings) == 2
+        assert first not in game.strings
+
+
+class TestPhysics:
+    def test_collision_plays_a_note_and_bounces(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+
+        for _ in range(20):
+            game._step(1.0 / 240.0)
+
+        assert game.events, "ball should have hit the string"
+        event = game.events[0]
+        assert event.uid == string.uid
+        assert event.velocity > 0.0
+        assert game.ball.vy < 0.0          # reflected upwards
+        assert game.score >= 1
+        assert game.combo >= 1
+
+    def test_same_string_has_a_cooldown(self):
+        game = _game(hit_cooldown=0.08)
+        game.add_string((300, 400), (900, 400), 1280, 720)
+        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+        for _ in range(20):
+            game._step(1.0 / 240.0)
+        count = len(game.events)
+        assert count >= 1
+
+        game.ball = Ball(x=600, y=380, vx=0.0, vy=300.0, radius=10.0)
+        for _ in range(5):
+            game._step(1.0 / 240.0)
+        assert len(game.events) == count
+
+    def test_miss_respawns_and_resets_combo(self):
+        game = _game()
+        game.combo = 5
+        game.ball.y = 720 + 200
+        game.update(1.0 / 30.0, 1280, 720)
+        assert game.misses == 1
+        assert game.combo == 0
+        assert game.ball.y < 720
+
+
+class TestStringDrawer:
+    def test_pinch_drag_release_commits_a_line(self):
+        drawer = StringDrawer(close_below=0.60, open_above=0.90,
+                              min_length=50.0)
+        assert drawer.update((100, 100), 0.40) is None
+        assert drawer.drawing is True
+        assert drawer.update((300, 100), 0.40) is None
+        assert drawer.preview == ((100, 100), (300, 100))
+
+        committed = drawer.update((300, 100), 1.00)
+        assert committed == ((100, 100), (300, 100))
+        assert drawer.drawing is False
+
+    def test_short_stroke_is_discarded(self):
+        drawer = StringDrawer(close_below=0.60, open_above=0.90,
+                              min_length=50.0)
+        drawer.update((100, 100), 0.40)
+        drawer.update((110, 100), 0.40)
+        assert drawer.update((110, 100), 1.00) is None
+
+    def test_lost_hand_cancels(self):
+        drawer = StringDrawer()
+        drawer.update((100, 100), 0.40)
+        assert drawer.update(None, None) is None
+        assert drawer.drawing is False

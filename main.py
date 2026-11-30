@@ -38,9 +38,11 @@ from aetheric.renderer import (
     draw_skeleton, draw_hilo, draw_polygon,
     draw_note_label, draw_status_bar, draw_hints, draw_fps,
     draw_cooldown_border, draw_pinch_guides, draw_recording_indicator,
-    draw_hold_panel, draw_voice_badge, STATE_COLOR, NEAR_WHITE,
+    draw_hold_panel, draw_voice_badge, draw_stringball,
+    STATE_COLOR, NEAR_WHITE,
 )
 from aetheric.audio_map import compute_poly_sound
+from aetheric.stringball import BallGameConfig, StringBallGame, StringDrawer
 from aetheric.synth import (
     SynthEngine, EFFECT_ORDER, quantize_pentatonic, pitch_from_norm, freq_to_note,
 )
@@ -49,6 +51,13 @@ from aetheric.knob import EffectKnobController, KnobPoseDetector, measure_hand
 from aetheric.voice import VoiceListener
 from aetheric.midiout import MidiController
 from aetheric.config import (
+    STRINGBALL_GRAVITY, STRINGBALL_RESTITUTION, STRINGBALL_BALL_RADIUS,
+    STRINGBALL_MAX_STRINGS, STRINGBALL_MIN_LENGTH, STRINGBALL_ROOT_NOTE,
+    STRINGBALL_SCALE, STRINGBALL_LO_HZ, STRINGBALL_HI_HZ,
+    STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_SPAWN_X,
+    STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_PLUCK_DECAY,
+    STRINGBALL_MAX_VOICES, STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN,
+    STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
     KNOB_TURNS_FULL_RANGE, KNOB_DEAD_ZONE, KNOB_PINCH_CLOSE, KNOB_PINCH_OPEN,
     KNOB_EXTENDED_ABOVE, KNOB_FOLDED_BELOW, KNOB_REQUIRE_EXTENDED,
     VOICE_ENABLED, VOICE_MODELS, VOICE_DEVICE, VOICE_SAMPLE_RATE,
@@ -158,12 +167,13 @@ def main():
     log.info("Starting Aetheric Geometry")
     hands_model = _init_mediapipe()
     cam         = _init_camera(CAMERA_INDEX)
-    synth       = SynthEngine()
+    synth       = SynthEngine(pluck_voices=STRINGBALL_MAX_VOICES)
     if not synth.start():
         log.warning("Audio unavailable — running visual-only.")
 
     # ── Application state ─────────────────────────────────────────────────────
     state        = "IDLE"
+    string_mode  = False
     waveform     = "SIN"
     active_l     = [INDEX]
     active_r     = [INDEX]
@@ -172,6 +182,7 @@ def main():
     missing      = 0
     current_note = ""
     current_fx: dict = {}
+    string_last_note = ""
 
     # FPS counter
     fps_count   = 0
@@ -201,6 +212,24 @@ def main():
     knob_angle = None
     knob_gripping = False
 
+    # ── String-ball game (B) ─────────────────────────────────────────────────
+    string_game = StringBallGame(BallGameConfig(
+        gravity=STRINGBALL_GRAVITY, restitution=STRINGBALL_RESTITUTION,
+        ball_radius=STRINGBALL_BALL_RADIUS, max_strings=STRINGBALL_MAX_STRINGS,
+        min_length=STRINGBALL_MIN_LENGTH, root_note=STRINGBALL_ROOT_NOTE,
+        scale=STRINGBALL_SCALE, lo_hz=STRINGBALL_LO_HZ, hi_hz=STRINGBALL_HI_HZ,
+        hit_cooldown=STRINGBALL_HIT_COOLDOWN,
+        min_impact=STRINGBALL_MIN_IMPACT, spawn_x=STRINGBALL_SPAWN_X,
+        spawn_y=STRINGBALL_SPAWN_Y, spawn_jitter=STRINGBALL_SPAWN_JITTER,
+        pluck_decay=STRINGBALL_PLUCK_DECAY, substep=STRINGBALL_SUBSTEP,
+        max_substeps=STRINGBALL_MAX_SUBSTEPS,
+    ))
+    string_drawer = StringDrawer(
+        close_below=STRINGBALL_DRAW_CLOSE, open_above=STRINGBALL_DRAW_OPEN,
+        min_length=STRINGBALL_MIN_LENGTH,
+    )
+    last_frame_t = time.time()
+
     listener = VoiceListener(VOICE_MODELS, VOICE_SAMPLE_RATE, VOICE_DEVICE,
                              VOICE_ENABLED, VOICE_MIN_CONF, VOICE_PHRASE_CONF,
                              VOICE_WAKE_CONF, VOICE_MIN_LEVEL,
@@ -222,7 +251,9 @@ def main():
             synth.set_waveform(waveform)
             log.info("Waveform -> %s", waveform)
         elif cmd == "hold":
-            if not synth.hold():
+            if string_mode:
+                log.info("Hold is unavailable in string-ball mode.")
+            elif not synth.hold():
                 log.info("Nothing sounding to hold.")
         elif cmd == "release":
             synth.release_hold()
@@ -249,8 +280,9 @@ def main():
     cv2.namedWindow("Aetheric Geometry", cv2.WINDOW_NORMAL)
     cv2.resizeWindow("Aetheric Geometry", DISPLAY_WIDTH, DISPLAY_HEIGHT)
     log.info("Keys: q=quit  f=fullscreen  m=mirror  r=record/stop  "
-             "h=hold  g=release  tab=next effect  1-6=pick effect  "
-             "z/x/c/v=sine/saw/square/triangle")
+             "h=hold  g=release  tab=next effect  1-7=pick effect  "
+             "z/x/c/v=sine/saw/square/triangle  b=string ball  "
+             "x=clear strings (in ball mode)")
     log.info("Voice: %s", listener.status)
     log.info("MIDI:  %s", midi.status)
 
@@ -282,8 +314,30 @@ def main():
             for cmd in listener.poll():
                 apply_command(cmd)
 
+            frame_dt = max(0.0, min(0.1, now - last_frame_t))
+            last_frame_t = now
+
+            # ── String-ball game: draw strings, let the ball play them ────────
+            string_events = []
+            if string_mode:
+                synth.set_params(False, [], waveform)
+                draw_hand = rh or lh
+                if draw_hand is not None:
+                    tip = lm_px(draw_hand, INDEX, W, H)
+                    pinch = measure_hand(_landmark_map(draw_hand, W, H))["pinch"]
+                else:
+                    tip = None
+                    pinch = None
+                committed = string_drawer.update(tip, pinch)
+                if committed is not None:
+                    string_game.add_string(committed[0], committed[1], W, H)
+                string_events = string_game.update(frame_dt, W, H)
+                for event in string_events:
+                    synth.pluck(event.freq, event.velocity,
+                                STRINGBALL_PLUCK_DECAY, brightness=0.5)
+
             # ── Held sound: hands drive the effect knob, not the note ─────────
-            held = synth.is_held
+            held = synth.is_held and not string_mode
             knob_gripping = False
             knob_angle = None
             if held:
@@ -304,7 +358,7 @@ def main():
             # ── Two-hand gesture + state machine ──────────────────────────────
             poly_pts: list = []
 
-            if lh and rh:
+            if not string_mode and lh and rh:
                 missing = 0
 
                 pl = lm_px(lh, THUMB, W, H);  il = lm_px(lh, INDEX, W, H)
@@ -366,7 +420,7 @@ def main():
                 if state == "POLIGONO":
                     poly_pts = build_polygon_points(lh, rh, active_l, active_r, W, H)
 
-            elif state != "IDLE":
+            elif not string_mode and state != "IDLE":
                 missing += 1
                 if missing > COOLDOWN_FRAMES:
                     log.debug("Hands lost — reset to IDLE")
@@ -380,7 +434,18 @@ def main():
             note_pos = None
             current_freq = None
 
-            if held:
+            if string_mode:
+                if string_events:
+                    event = string_events[-1]
+                    string_last_note = event.note
+                    current_note = event.note
+                    current_freq = event.freq
+                    note_pos     = event.point
+                else:
+                    current_note = string_last_note
+                current_fx = {}
+
+            elif held:
                 # The note is frozen and the hands are on the knob, so the
                 # gesture-to-pitch path is deliberately dormant.
                 pass
@@ -423,7 +488,11 @@ def main():
             # actually changed, so a still hand produces no traffic.
             if midi.available:
                 midi.send_effects(synth.snapshot_effects())
-                if held:
+                if string_mode:
+                    # Plucks are polyphonic; the monophonic MIDI mirror would
+                    # only capture the last note, so leave it silent for now.
+                    midi.send_pitch(None)
+                elif held:
                     pass                      # frozen note keeps sounding
                 elif state == "IDLE":
                     midi.send_pitch(None)
@@ -432,27 +501,31 @@ def main():
 
             # ── Render ────────────────────────────────────────────────────────
             draw_skeleton(frame, results)
-            col = STATE_COLOR.get(state, NEAR_WHITE)
+            display_state = "STRINGBALL" if string_mode else state
+            col = STATE_COLOR.get(display_state, NEAR_WHITE)
 
-            if state == "IDLE":
-                h = lh or rh
-                if h:
-                    draw_pinch_guides(frame, h, W, H)
+            if string_mode:
+                draw_stringball(frame, string_game, string_drawer.preview, W, H)
+            else:
+                if state == "IDLE":
+                    h = lh or rh
+                    if h:
+                        draw_pinch_guides(frame, h, W, H)
 
-            if state == "HILO" and lh and rh:
-                draw_hilo(frame, lh, rh, W, H, col)
-            elif state == "POLIGONO":
-                draw_polygon(frame, poly_pts, col)
+                if state == "HILO" and lh and rh:
+                    draw_hilo(frame, lh, rh, W, H, col)
+                elif state == "POLIGONO":
+                    draw_polygon(frame, poly_pts, col)
 
             if note_pos:
                 draw_note_label(frame, current_note, note_pos[0], note_pos[1], col)
 
-            if state != "IDLE" and missing > 0:
+            if not string_mode and state != "IDLE" and missing > 0:
                 draw_cooldown_border(frame, missing, W, H)
 
-            draw_status_bar(frame, state, waveform, len(poly_pts),
+            draw_status_bar(frame, display_state, waveform, len(poly_pts),
                             current_note, current_fx, W, H)
-            draw_hints(frame, state, recording)
+            draw_hints(frame, display_state, recording)
             draw_fps(frame, fps_display, W)
             if listener.available:
                 draw_voice_badge(frame, listener.wake_word, listener.awake, W, H)
@@ -478,6 +551,38 @@ def main():
             elif key == ord("m"):
                 mirrored = not mirrored
                 log.info("Mirror %s", "on" if mirrored else "off")
+            elif key == ord("b"):
+                string_mode = not string_mode
+                string_drawer.cancel()
+                synth.release_hold()
+                synth.clear_plucks()
+                for det in knob_dets.values():
+                    det.reset()
+                fx_ctl.release()
+                state        = "IDLE"
+                prev_dpinch  = False
+                pending      = None
+                missing      = 0
+                active_l     = [INDEX]
+                active_r     = [INDEX]
+                current_note = ""
+                current_fx   = {}
+                string_last_note = ""
+                last_frame_t = time.time()
+                if string_mode:
+                    string_game.reset(W, H)
+                    synth.set_params(False, [], waveform)
+                    log.info("STRING BALL ON — pinch right hand, drag, release")
+                else:
+                    string_game.clear_strings()
+                    synth.set_params(False, [], waveform)
+                    synth.send_midi_note(None)
+                    if midi.available:
+                        midi.send_pitch(None)
+                    log.info("STRING BALL OFF")
+            elif key == ord("x") and string_mode:
+                string_game.clear_strings()
+                log.info("Strings cleared.")
             elif key == ord("r"):
                 if not recording:
                     synth.start_recording()

@@ -52,6 +52,32 @@ audio:
   drive_max:         12.0
   midi_port:         null   # internal-engine note output; see the midi section
 
+# -- String-ball game ---------------------------------------------------------
+# Press B to toggle. Pinch the right hand and drag to draw a string; release to
+# commit it. A ball falls from the top, bounces off the strings, and each first
+# contact plays that string's note.
+stringball:
+  gravity:        1500.0
+  restitution:    0.72
+  ball_radius:    12.0
+  max_strings:    12
+  min_length:     70.0       # shorter strokes are ignored
+  root_note:      "A3"
+  scale:          pentatonic_major
+  lo_hz:          130.81     # note at the bottom of the frame
+  hi_hz:          1046.50    # note at the top
+  hit_cooldown:   0.08       # seconds before the same string can fire again
+  min_impact:     80.0       # px/s; slower contacts bounce but do not sound
+  spawn_x:        0.50       # ball drop point, fraction of frame width
+  spawn_y:        0.08
+  spawn_jitter:   55.0
+  pluck_decay:    0.9        # seconds to ~37 % amplitude
+  max_voices:     8          # polyphonic pluck voices
+  draw_close:     0.55       # pinch / palm width that starts a stroke
+  draw_open:      0.85       # ...and that commits it
+  substep:        0.0041666667   # 1/240 s fixed physics step
+  max_substeps:   12
+
 # -- Rotary hand knob ---------------------------------------------------------
 # Pinch and rotate the hand as if turning a knob facing the camera. Distances
 # are in palm widths so nothing drifts as the hand moves towards the lens.

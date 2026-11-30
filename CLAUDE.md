@@ -41,6 +41,8 @@ config.yaml      — user-editable thresholds, timings, colors, audio params
 pyproject.toml   — package metadata + pytest config (pythonpath = ".")
 aetheric/        — engine package (importable as `aetheric.*`)
   gestures.py    — geometry helpers, gesture detectors, hand assignment
+  stringball.py  — hand-drawn strings, ball physics, score and note events
+  pluck.py       — polyphonic plucked-string voices for the ball game
   knob.py        — rotary hand knob: grip detection, accumulating rotation
   voice.py       — offline (Vosk) voice commands on a background thread
   vocabulary.py  — bilingual command → keyword tables
@@ -52,7 +54,7 @@ aetheric/        — engine package (importable as `aetheric.*`)
   synth.py       — SynthEngine: oscillator bank, filter, reverb, hold, recording, MIDI
   midiout.py     — optional MIDI output controller
   config.py      — loads config.yaml, exposes flat constants with safe fallbacks
-tests/           — pytest suite (gestures, audio_map, synth, dsp, tuning, knob, voice)
+tests/           — pytest suite (gestures, stringball, pluck, audio_map, synth, dsp, tuning, knob, voice)
 analysis/        — measure_dsp.py: reproduces every number quoted below
 packaging/       — PyInstaller spec + build.bat / build.sh
 docs/            — LaTeX technical report (PDF + source)
@@ -88,6 +90,12 @@ Webcam frame → flip → MediaPipe RGB → assign_hands()
 | `IDLE` | startup / hand lost > `COOLDOWN_FRAMES` | double pinch (rise edge) |
 | `HILO` | double pinch from IDLE | kiss → POLIGONO; pyramid → POLIGONO; double-tap → IDLE |
 | `POLIGONO` | kiss or pyramid from HILO | kiss → HILO |
+
+`STRINGS` is an orthogonal game mode toggled with `b`, not a fourth gesture state.
+The right hand pinch-drags to commit a straight string; its midpoint height sets
+a scale-quantised pitch. A ball falls from a fixed crosshair, bounces off the
+strings, and each first contact triggers a polyphonic pluck voice. `x` clears
+the strings. While it is on, the gesture state machine and hold are bypassed.
 
 ## Gesture Definitions
 
@@ -131,6 +139,9 @@ tremolo → DC blocker → tanh limiter`.
 - **Hold:** freezes pitch/waveform/level so the hands are free for the knob;
   `set_params` is ignored while held, `set_effect` still applies
 - **Recording:** `r` key → WAV via stdlib `wave`, no extra dependency
+- **Pluck layer:** `SynthEngine` owns a `PluckBank` for the string-ball game;
+  voices bypass the gesture amplitude envelope but share drive, filter, reverb
+  and the limiter
 - **MIDI output:** optional via `mido`; set `midi_port` in `config.yaml`
 
 ### Fixed defects, all reproducible via `analysis/measure_dsp.py`
@@ -274,8 +285,10 @@ rotates the hand, which is exactly when a vertical test stops working.
 | `h` | Hold the current sound |
 | `g` | Release the hold |
 | Tab | Next effect |
-| `1`–`6` | Select effect directly |
+| `1`–`7` | Select effect directly |
 | `z` `x` `c` `v` | Sine / saw / square / triangle |
+| `b` | Toggle string-ball game |
+| `x` (in game) | Clear all strings |
 
 ## Configuration
 

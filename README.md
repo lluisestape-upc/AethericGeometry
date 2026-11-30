@@ -33,13 +33,14 @@ A webcam feed is processed frame-by-frame by [MediaPipe](https://mediapipe.dev/)
 
 ## What it does
 
-The instrument is a three-state machine. You move between states with gestures; each state hears the geometry differently.
+The instrument has three gesture states, plus a hand-drawn string-ball game. You move between states with gestures; each state hears the geometry differently.
 
 | State | What you see | What you hear |
 |---|---|---|
 | **IDLE** | Hand skeleton + pinch guides | Silence. One hand's extended-finger count selects the waveform. |
 | **HILO** | A line between your index fingers | One pentatonic note — the distance between your hands sets the pitch. |
 | **POLYGON** | A filled polygon traced by your fingertips | A just-intonation chord — its position, area and shape control pitch, filter, reverb and tremolo. |
+| **STRINGS** (`B`) | Hand-drawn lines and a falling ball | Each line is a string; the ball bounces off it and every first contact plays that string's note. |
 
 You enter HILO with a **double pinch** (both hands pinch at once), promote it to a chord with a **kiss** or a **pyramid**, and add voices by pinching more fingers to your thumbs. Nothing is menu-driven: the sound is a continuous function of where your hands are.
 
@@ -95,13 +96,27 @@ No Python? A prebuilt Windows binary is produced by `packaging\build.bat` at `di
 
 Effect unlocks scale with vertex count: **4 vertices** unlock the filter (Y-axis), **6** unlock reverb (polygon area), **8** unlock tremolo (aspect ratio).
 
+### STRINGS (`B`)
+A small music game layered over the instrument. It uses the same camera and skeleton, but the hands draw the board instead of playing notes directly.
+
+| Gesture / key | Effect |
+|---|---|
+| Right-hand pinch, drag, release | Draw one straight string; its height sets its pitch |
+| Ball falling from the top crosshair | Falls under gravity; bounces off strings |
+| First contact with a string | Plays that string's note; impact speed sets velocity |
+| `X` | Clear all strings |
+| `B` | Leave the game and return to the gesture states |
+
+Pitch is quantised to the configured scale, so lines drawn at random heights still fit together. The ball loses a combo and respawns when it falls off the bottom.
+
 ### Runtime keys
 | Key | Action | Key | Action |
 |---|---|---|---|
 | `q` | Quit | `h` / `g` | Hold / release the current sound |
 | `f` | Toggle fullscreen | Tab | Next effect (for the hold knob) |
-| `m` | Toggle mirror | `1`–`6` | Select effect directly |
+| `m` | Toggle mirror | `1`–`7` | Select effect directly |
 | `r` | Start / stop WAV recording | `z` `x` `c` `v` | Sine / saw / square / triangle |
+| `b` | Toggle string-ball game | `x` (in game) | Clear all strings |
 
 ---
 
@@ -256,6 +271,8 @@ config.yaml         — user-editable thresholds, timings, colours, audio params
 pyproject.toml      — package metadata + pytest config
 aetheric/           — the engine package
 ├── gestures.py     — geometry helpers, gesture detectors, hand assignment
+├── stringball.py   — hand-drawn strings, ball physics, score and note events
+├── pluck.py        — polyphonic plucked-string voices for the ball game
 ├── knob.py         — rotary "hold" knob: grip detection, accumulating rotation
 ├── voice.py        — offline (Vosk) voice commands on a background thread
 ├── vocabulary.py   — bilingual command → keyword tables
@@ -308,7 +325,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture and synth code is exercised through lightweight `SimpleNamespace` mocks (195 tests).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (214 passing, 1 platform skip).
 
 ---
 

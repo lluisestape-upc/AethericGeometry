@@ -42,6 +42,7 @@ from .dsp import (
     BlepTriangle, DCBlocker, DampedComb, OnePoleTPT, SchroederAllpass,
     blep_saw, blep_square, soft_clip, tau_to_alpha,
 )
+from .pluck import PluckBank
 # Re-exported so existing importers keep working.
 from .tuning import (  # noqa: F401
     CHORD_RATIOS, chord_frequencies, freq_to_midi, freq_to_note,
@@ -113,9 +114,11 @@ def _scaled(delays: tuple, sample_rate: float) -> tuple:
 class SynthEngine:
     """Additive engine driven from the gesture thread, rendered on the audio thread."""
 
-    def __init__(self, sample_rate: int = SAMPLE_RATE, block_size: int = BLOCK_SIZE):
+    def __init__(self, sample_rate: int = SAMPLE_RATE,
+                 block_size: int = BLOCK_SIZE, pluck_voices: int = 8):
         self.sample_rate = int(sample_rate)
         self.block_size = int(block_size)
+        self._plucks = PluckBank(self.sample_rate, pluck_voices)
 
         self._lock = threading.Lock()
         self._rec_lock = threading.Lock()
@@ -308,6 +311,19 @@ class SynthEngine:
         except Exception as exc:
             log.debug("MIDI send error: %s", exc)
 
+    # ── Pluck voices (string-ball game) ──────────────────────────────────────
+    def pluck(self, freq: float, velocity: float, decay_s: float,
+              brightness: float = 0.5) -> None:
+        """Trigger one decaying string voice."""
+        self._plucks.trigger(freq, velocity, decay_s, brightness)
+
+    def clear_plucks(self) -> None:
+        self._plucks.clear()
+
+    @property
+    def active_plucks(self) -> int:
+        return self._plucks.active_count
+
     # ── Recording ─────────────────────────────────────────────────────────────
     def start_recording(self) -> None:
         with self._rec_lock:
@@ -452,6 +468,11 @@ class SynthEngine:
         self._curr_amp = float(target_amp + (self._curr_amp - target_amp)
                                * (1.0 - a) ** frames)
         out *= env
+
+        # The string-ball game adds independent plucked voices.  They bypass
+        # the gesture amplitude envelope but still run through drive, filter,
+        # reverb and the limiter, so they sit in the same acoustic space.
+        out += self._plucks.render(frames)
 
         drive = fx.get("drive", 0.0)
         if drive > 1e-3:

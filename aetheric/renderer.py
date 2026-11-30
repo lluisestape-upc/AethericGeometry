@@ -41,20 +41,32 @@ NEON_CYAN = (220, 205, 56)
 NEON_PINK = (255, 128, 206)
 WARM_RED = (96, 96, 255)
 
-STATE_COLOR = {"IDLE": TEXT_DIM, "HILO": NEON_GREEN, "POLIGONO": NEON_CYAN}
+STATE_COLOR = {"IDLE": TEXT_DIM, "HILO": NEON_GREEN, "POLIGONO": NEON_CYAN,
+               "STRINGBALL": NEON_PINK}
 
-_STATE_LABEL = {"IDLE": "IDLE", "HILO": "THREAD", "POLIGONO": "POLYGON"}
+_STATE_LABEL = {"IDLE": "IDLE", "HILO": "THREAD", "POLIGONO": "POLYGON",
+                "STRINGBALL": "STRINGS"}
 
 _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
+    "STRINGBALL": ("Pinch right hand, drag, release to draw a string", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
 _KEYBINDS = (("H", "hold"), ("G", "release"), ("Tab", "next"),
-             ("1-6", "effect"), ("Z X C V", "wave"), ("R", "rec"),
-             ("Q", "quit"))
+             ("1-7", "effect"), ("Z X C V", "wave"), ("B", "ball"),
+             ("R", "rec"), ("Q", "quit"))
+
+#: BGR colours by pitch class, C through B.  Strings carry only the class;
+#: the palette lives here with the other rendering decisions.
+_PITCH_COLOURS = (
+    (92, 232, 74), (40, 210, 240), (230, 65, 215), (56, 205, 230),
+    (80, 150, 255), (215, 65, 230), (70, 230, 90), (240, 210, 40),
+    (255, 128, 206), (40, 40, 220), (128, 222, 74), (220, 205, 56),
+)
+_ACCENT_BGR = (59, 140, 255)
 
 # Panel geometry from the design: 320 wide, inset 20 from the top and right,
 # stopping 56 above the video area's bottom edge.
@@ -173,10 +185,11 @@ def draw_hints(img, state: str, recording: bool = False):
         # "GESTURE:" and "STOP:" label what each half is, so the line reads as
         # two named facts rather than one run-on sentence.
         left, right_hint = _HINTS.get(state, ("", ""))
+        left_label = "PLAY:" if state == "STRINGBALL" else "GESTURE:"
         x = pad
-        o.text(x, cy, "GESTURE:", size=m.px(10), kind="label", fill=ui.TEXT,
+        o.text(x, cy, left_label, size=m.px(10), kind="label", fill=ui.TEXT,
                alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.9))
-        x += o.text_width("GESTURE:", size=m.px(10), kind="label",
+        x += o.text_width(left_label, size=m.px(10), kind="label",
                           tracking=m.px(0.9)) + m.px(7)
         o.text(x, cy, left, size=m.px(11), kind="body", fill=ui.TEXT,
                alpha=ui.A_MUTED, anchor="lm")
@@ -303,6 +316,92 @@ def draw_note_label(img, note: str, cx: int, cy: int, color: tuple):
                fill=ui.TEXT, anchor="mm")
         cached = _note_cache.put(key, o.rasterize())
     ui.blit_array(img, cached, x, y)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  String-ball game
+# ══════════════════════════════════════════════════════════════════════════════
+_ball_hud_cache = ui.TileCache()
+
+
+def draw_stringball(img, game, preview, W: int, H: int):
+    """Strings, ball, trail, hit ripples and the score panel."""
+    # ── strings ─────────────────────────────────────────────────────────────
+    for string in game.strings:
+        ax, ay = int(string.a[0]), int(string.a[1])
+        bx, by = int(string.b[0]), int(string.b[1])
+        colour = _PITCH_COLOURS[string.pitch_class % len(_PITCH_COLOURS)]
+        glow = tuple(int(c * 0.28) for c in colour)
+        thickness = max(2, int(string.thickness))
+        cv2.line(img, (ax, ay), (bx, by), glow, thickness + 6, cv2.LINE_AA)
+        cv2.line(img, (ax, ay), (bx, by), colour, thickness, cv2.LINE_AA)
+        for px, py in ((ax, ay), (bx, by)):
+            cv2.circle(img, (px, py), 5, colour, -1, cv2.LINE_AA)
+            cv2.circle(img, (px, py), 2, NEAR_WHITE, -1, cv2.LINE_AA)
+
+    if preview is not None:
+        (ax, ay), (bx, by) = preview
+        cv2.line(img, (int(ax), int(ay)), (int(bx), int(by)),
+                 _ACCENT_BGR, 2, cv2.LINE_AA)
+        cv2.circle(img, (int(ax), int(ay)), 5, _ACCENT_BGR, 1, cv2.LINE_AA)
+
+    # ── fixed drop point ────────────────────────────────────────────────────
+    sx = int(W * game.cfg.spawn_x)
+    sy = int(H * game.cfg.spawn_y)
+    cv2.line(img, (sx - 12, sy), (sx + 12, sy), NEAR_WHITE, 1, cv2.LINE_AA)
+    cv2.line(img, (sx, sy - 12), (sx, sy + 12), NEAR_WHITE, 1, cv2.LINE_AA)
+    cv2.circle(img, (sx, sy), 4, TEXT_DIM, 1, cv2.LINE_AA)
+
+    # ── trail ───────────────────────────────────────────────────────────────
+    n = len(game.trail)
+    for i, (tx, ty) in enumerate(game.trail):
+        radius = max(1, int(2 + 5 * i / max(1, n - 1)))
+        cv2.circle(img, (int(tx), int(ty)), radius, _ACCENT_BGR, -1,
+                   cv2.LINE_AA)
+
+    # ── hit ripples ─────────────────────────────────────────────────────────
+    for ripple in game.ripples:
+        t = min(1.0, ripple.age / max(1e-6, ripple.life))
+        radius = int(8 + 46 * t)
+        cv2.circle(img, (int(ripple.x), int(ripple.y)), radius,
+                   NEON_CYAN, max(1, int(3 * (1.0 - t))), cv2.LINE_AA)
+
+    # ── ball ────────────────────────────────────────────────────────────────
+    bx = int(game.ball.x)
+    by = int(game.ball.y)
+    r = max(4, int(game.ball.radius))
+    cv2.circle(img, (bx, by), r + 3, NEAR_WHITE, 1, cv2.LINE_AA)
+    cv2.circle(img, (bx, by), r, NEON_PINK, -1, cv2.LINE_AA)
+    cv2.circle(img, (bx - max(2, r // 3), by - max(2, r // 3)),
+               max(2, r // 4), (255, 255, 255), -1, cv2.LINE_AA)
+
+    # ── score panel ─────────────────────────────────────────────────────────
+    m = ui.metrics(H)
+    pw, ph = m.px(220), m.px(78)
+    key = (H, game.score, game.combo, game.best_combo, len(game.strings))
+    cached = _ball_hud_cache.get(key)
+    if cached is None:
+        o = ui.Overlay(pw, ph)
+        o.panel(0, 0, pw, ph, radius=m.px(14), fill=ui.SURFACE, alpha=210,
+                border=ui.BORDER, border_alpha=ui.A_HAIR)
+        o.text(m.px(16), m.px(16), "SCORE", size=m.px(9), kind="label",
+               fill=ui.FAINT, alpha=ui.A_FAINT, anchor="lm",
+               tracking=m.px(1.0))
+        o.text(m.px(16), m.px(42), str(game.score), size=m.px(26),
+               kind="mono_bold", fill=ui.TEXT, anchor="lm")
+        o.text(m.px(116), m.px(16), "COMBO", size=m.px(9), kind="label",
+               fill=ui.FAINT, alpha=ui.A_FAINT, anchor="lm",
+               tracking=m.px(1.0))
+        o.text(m.px(116), m.px(42), f"x{game.combo}", size=m.px(22),
+               kind="mono_bold", fill=ui.ACCENT, anchor="lm")
+        o.text(pw - m.px(16), m.px(16), f"BEST x{game.best_combo}",
+               size=m.px(9), kind="label", fill=ui.FAINT,
+               alpha=ui.A_FAINT, anchor="rm", tracking=m.px(0.7))
+        o.text(pw - m.px(16), m.px(42), f"{len(game.strings)} STRINGS",
+               size=m.px(10), kind="label", fill=ui.MUTED, anchor="rm",
+               tracking=m.px(0.6))
+        cached = _ball_hud_cache.put(key, o.rasterize())
+    ui.blit_array(img, cached, W - pw - m.px(20), m.px(20))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
