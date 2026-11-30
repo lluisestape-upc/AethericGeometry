@@ -751,6 +751,7 @@ def main():
                 if string_mode and not ball_enabled:
                     string_mode = False
                     ball_enabled = False
+                    string_game.clear_strings()
                     string_game.balls.clear()
                     string_game.sparks.clear()
                     reset_string_session()
@@ -771,6 +772,7 @@ def main():
                 if string_mode and ball_enabled:
                     string_mode = False
                     ball_enabled = False
+                    string_game.clear_strings()
                     string_game.balls.clear()
                     string_game.sparks.clear()
                     reset_string_session()

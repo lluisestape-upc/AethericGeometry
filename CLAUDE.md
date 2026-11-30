@@ -91,12 +91,12 @@ Webcam frame → flip → MediaPipe RGB → assign_hands()
 | `HILO` | double pinch from IDLE | kiss → POLIGONO; pyramid → POLIGONO; double-tap → IDLE |
 | `POLIGONO` | kiss or pyramid from HILO | kiss → HILO |
 
-`STRINGS` is an orthogonal game mode toggled with `b`, not a fourth gesture state.
-`S` and `B` share one string board; switching modes keeps every string. Both
-modes draw and erase: right pinch-drags to commit strings, left erases. Both
-also pluck and stretch: an open fingertip crossing or brushing a string plucks
-it (note + sparks + line flare), and pinching an endpoint drags it, so two hands
-can stretch both ends. Pitch is re-derived whenever an endpoint moves, from
+`STRINGS` (`s`) and `BALL` (`b`) are orthogonal modes, not gesture states, and
+each has an independent string board; switching modes clears the old board
+rather than carrying strings across. Both modes draw and erase: right
+pinch-drags to commit strings, left erases. Both also pluck and stretch: an open
+fingertip crossing or brushing a string plucks it (note + sparks + line flare),
+and pinching an endpoint drags it, so two hands can stretch both ends. Pitch is re-derived whenever an endpoint moves, from
 midpoint height plus length (shorter and higher = higher), then scale-quantised.
 `S` has no ball; `B` adds balls dropping from the crosshair every
 `spawn_interval` (up to `max_balls`). Ball strings and hand plucks share the

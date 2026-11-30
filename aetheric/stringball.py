@@ -177,9 +177,10 @@ class StringBallGame:
         self.enter_mode(self.balls_enabled, W, H)
 
     def enter_mode(self, balls_enabled: bool, W: int, H: int) -> None:
-        """Start S (strings only) or B (ball game) without clearing strings."""
+        """Start a fresh S or B round; strings are not carried across modes."""
         self.balls_enabled = bool(balls_enabled)
         self._W, self._H = int(W), int(H)
+        self.strings.clear()
         self.balls.clear()
         self.events.clear()
         self.ripples.clear()

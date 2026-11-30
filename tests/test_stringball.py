@@ -131,20 +131,20 @@ class TestPluck:
 
 
 class TestModes:
-    def test_entering_s_mode_keeps_strings_and_removes_balls(self):
+    def test_entering_s_mode_starts_with_an_empty_board(self):
         game = _game()
-        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        game.add_string((300, 400), (900, 400), 1280, 720)
         game.enter_mode(False, 1280, 720)
-        assert string in game.strings
+        assert game.strings == []
         assert game.balls == []
         assert game.balls_enabled is False
 
-    def test_entering_b_mode_spawns_and_keeps_strings(self):
+    def test_switching_to_b_does_not_carry_strings(self):
         game = _game()
-        string = game.add_string((300, 400), (900, 400), 1280, 720)
         game.enter_mode(False, 1280, 720)
+        game.add_string((300, 400), (900, 400), 1280, 720)
         game.enter_mode(True, 1280, 720)
-        assert string in game.strings
+        assert game.strings == []
         assert len(game.balls) == 1
 
     def test_s_mode_time_advances_for_cooldowns(self):

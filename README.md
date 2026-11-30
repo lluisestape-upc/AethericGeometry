@@ -33,7 +33,7 @@ A webcam feed is processed frame-by-frame by [MediaPipe](https://mediapipe.dev/)
 
 ## What it does
 
-The instrument has three gesture states, plus a shared hand-drawn string board with two modes: free performance (`S`) and a ball game (`B`). You move between states with gestures; each state hears the geometry differently.
+The instrument has three gesture states, plus two independent hand-drawn string modes: free performance (`S`) and a ball game (`B`). You move between states with gestures; each state hears the geometry differently.
 
 | State | What you see | What you hear |
 |---|---|---|
@@ -98,7 +98,7 @@ No Python? A prebuilt Windows binary is produced by `packaging\build.bat` at `di
 Effect unlocks scale with vertex count: **4 vertices** unlock the filter (Y-axis), **6** unlock reverb (polygon area), **8** unlock tremolo (aspect ratio).
 
 ### STRINGS (`S`)
-A performance surface over the shared string board. S and B share one board — both can draw, erase, pluck and stretch; B adds falling balls. Switching modes keeps every string.
+A performance surface with its own string board. The board starts empty each time you enter S; switching to/from B does not carry strings across. Both modes can draw, erase, pluck and stretch; B adds falling balls.
 
 | Gesture / key | Effect |
 |---|---|
@@ -109,7 +109,7 @@ A performance surface over the shared string board. S and B share one board — 
 | Brush within `pluck_radius` at speed | Also counts as a pluck; you do not need a fully open hand |
 | Move an endpoint | Length and midpoint height change the pitch; shorter and higher = higher |
 | `X` | Delete the string nearest the hand |
-| `B` | Switch to the ball game, keeping the strings |
+| `B` | Switch to the ball game; the S board is cleared |
 | `S` | Leave the string board and return to the gesture states |
 
 Pitch is quantised, so random dragging still fits the scale; crossing a boundary changes the note and its colour. The fire is visual: every pluck spawns sparks in the string's colour with a warm ember core, the line flares white, and it wobbles briefly.
@@ -117,7 +117,7 @@ Pitch is quantised, so random dragging still fits the scale; crossing a boundary
 Plucking uses the **index fingertip**: moving it across a string, or within `pluck_radius`, above `pluck_min_speed` triggers a note. A hand that is already grabbing an endpoint, drawing, or erasing is excluded — so pinch to draw/stretch, move an open or loosely held fingertip to pluck. The full drawing/erasing steps are under B below; they are identical here.
 
 ### BALL (`B`)
-The same board plus falling balls. The hands can still pluck and stretch strings; the ball adds rhythm.
+A separate ball board with falling balls. The hands can draw, erase, pluck and stretch strings; the ball adds rhythm. Entering B starts empty, and leaving clears it.
 
 | Gesture / key | Effect |
 |---|---|
