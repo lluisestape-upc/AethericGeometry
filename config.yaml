@@ -75,6 +75,7 @@ stringball:
   max_voices:     8          # polyphonic pluck voices
   draw_close:     0.55       # pinch / palm width that starts a stroke
   draw_open:      0.85       # ...and that commits it
+  erase_radius:   48.0       # left pinch deletes the nearest string within this
   substep:        0.0041666667   # 1/240 s fixed physics step
   max_substeps:   12
 

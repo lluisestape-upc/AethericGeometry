@@ -188,6 +188,24 @@ class StringBallGame:
             self.strings.pop(0)
         return string
 
+    def nearest(self, x: float, y: float, radius: float) -> String | None:
+        """The closest string within ``radius`` pixels of a point."""
+        best: String | None = None
+        best_distance = float(radius)
+        for string in self.strings:
+            _, _, distance = string.closest(float(x), float(y))
+            if distance <= best_distance:
+                best = string
+                best_distance = distance
+        return best
+
+    def remove_nearest(self, x: float, y: float, radius: float) -> String | None:
+        """Delete one string near a point and return it, or None."""
+        string = self.nearest(x, y, radius)
+        if string is not None:
+            self.strings.remove(string)
+        return string
+
     # ── Simulation ───────────────────────────────────────────────────────────
     def update(self, dt: float, W: int, H: int) -> list[NoteEvent]:
         """Advance the simulation by one video frame; return this frame's hits."""
@@ -340,3 +358,39 @@ class StringDrawer:
 
         self._last = (x, y)
         return None
+
+
+class StringEraser:
+    """Left-hand pinch that deletes the string under the fingertip.
+
+    It reports only the rising edge of a pinch, so holding the hand closed
+    cannot keep deleting strings as the fingertip moves.  The target line is
+    highlighted by the renderer before the pinch, which is what makes the
+    destructive action predictable.
+    """
+
+    def __init__(self, close_below: float = 0.55, open_above: float = 0.85):
+        if open_above <= close_below:
+            raise ValueError("open_above must exceed close_below")
+        self._close = float(close_below)
+        self._open = float(open_above)
+        self._pinching = False
+
+    @property
+    def pinching(self) -> bool:
+        return self._pinching
+
+    def reset(self) -> None:
+        self._pinching = False
+
+    def update(self, pinch: float | None) -> bool:
+        """Return True exactly on the frame a pinch starts."""
+        if pinch is None:
+            self.reset()
+            return False
+        if not self._pinching and float(pinch) < self._close:
+            self._pinching = True
+            return True
+        if self._pinching and float(pinch) > self._open:
+            self._pinching = False
+        return False

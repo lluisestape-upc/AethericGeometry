@@ -102,9 +102,10 @@ A small music game layered over the instrument. It uses the same camera and skel
 | Gesture / key | Effect |
 |---|---|
 | Right-hand pinch, drag, release | Draw one straight string; its height sets its pitch |
+| Left-hand pinch near a string | Delete that string; it is highlighted before you pinch |
 | Ball falling from the top crosshair | Falls under gravity; bounces off strings |
 | First contact with a string | Plays that string's note; impact speed sets velocity |
-| `X` | Clear all strings |
+| `X` | Delete the string nearest the drawing hand |
 | `B` | Leave the game and return to the gesture states |
 
 Pitch is quantised to the configured scale, so lines drawn at random heights still fit together. The ball loses a combo and respawns when it falls off the bottom.
@@ -116,7 +117,7 @@ Pitch is quantised to the configured scale, so lines drawn at random heights sti
 | `f` | Toggle fullscreen | Tab | Next effect (for the hold knob) |
 | `m` | Toggle mirror | `1`–`7` | Select effect directly |
 | `r` | Start / stop WAV recording | `z` `x` `c` `v` | Sine / saw / square / triangle |
-| `b` | Toggle string-ball game | `x` (in game) | Clear all strings |
+| `b` | Toggle string-ball game | `x` (in game) | Delete nearest string |
 
 ---
 
@@ -325,7 +326,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (214 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (219 passing, 1 platform skip).
 
 ---
 

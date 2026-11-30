@@ -94,8 +94,10 @@ Webcam frame → flip → MediaPipe RGB → assign_hands()
 `STRINGS` is an orthogonal game mode toggled with `b`, not a fourth gesture state.
 The right hand pinch-drags to commit a straight string; its midpoint height sets
 a scale-quantised pitch. A ball falls from a fixed crosshair, bounces off the
-strings, and each first contact triggers a polyphonic pluck voice. `x` clears
-the strings. While it is on, the gesture state machine and hold are bypassed.
+strings, and each first contact triggers a polyphonic pluck voice. With both
+hands visible the left pinch deletes the highlighted string; `x` deletes the
+string nearest the drawing hand. While it is on, the gesture state machine and
+hold are bypassed.
 
 ## Gesture Definitions
 
@@ -288,7 +290,7 @@ rotates the hand, which is exactly when a vertical test stops working.
 | `1`–`7` | Select effect directly |
 | `z` `x` `c` `v` | Sine / saw / square / triangle |
 | `b` | Toggle string-ball game |
-| `x` (in game) | Clear all strings |
+| `x` (in game) | Delete the string nearest the drawing hand |
 
 ## Configuration
 

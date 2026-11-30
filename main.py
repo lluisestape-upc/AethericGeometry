@@ -42,7 +42,9 @@ from aetheric.renderer import (
     STATE_COLOR, NEAR_WHITE,
 )
 from aetheric.audio_map import compute_poly_sound
-from aetheric.stringball import BallGameConfig, StringBallGame, StringDrawer
+from aetheric.stringball import (
+    BallGameConfig, StringBallGame, StringDrawer, StringEraser,
+)
 from aetheric.synth import (
     SynthEngine, EFFECT_ORDER, quantize_pentatonic, pitch_from_norm, freq_to_note,
 )
@@ -57,7 +59,7 @@ from aetheric.config import (
     STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_SPAWN_X,
     STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_PLUCK_DECAY,
     STRINGBALL_MAX_VOICES, STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN,
-    STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
+    STRINGBALL_ERASE_RADIUS, STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
     KNOB_TURNS_FULL_RANGE, KNOB_DEAD_ZONE, KNOB_PINCH_CLOSE, KNOB_PINCH_OPEN,
     KNOB_EXTENDED_ABOVE, KNOB_FOLDED_BELOW, KNOB_REQUIRE_EXTENDED,
     VOICE_ENABLED, VOICE_MODELS, VOICE_DEVICE, VOICE_SAMPLE_RATE,
@@ -228,6 +230,9 @@ def main():
         close_below=STRINGBALL_DRAW_CLOSE, open_above=STRINGBALL_DRAW_OPEN,
         min_length=STRINGBALL_MIN_LENGTH,
     )
+    string_eraser = StringEraser(
+        close_below=STRINGBALL_DRAW_CLOSE, open_above=STRINGBALL_DRAW_OPEN,
+    )
     last_frame_t = time.time()
 
     listener = VoiceListener(VOICE_MODELS, VOICE_SAMPLE_RATE, VOICE_DEVICE,
@@ -282,7 +287,7 @@ def main():
     log.info("Keys: q=quit  f=fullscreen  m=mirror  r=record/stop  "
              "h=hold  g=release  tab=next effect  1-7=pick effect  "
              "z/x/c/v=sine/saw/square/triangle  b=string ball  "
-             "x=clear strings (in ball mode)")
+             "x=delete nearest string (in ball mode)")
     log.info("Voice: %s", listener.status)
     log.info("MIDI:  %s", midi.status)
 
@@ -319,8 +324,13 @@ def main():
 
             # ── String-ball game: draw strings, let the ball play them ────────
             string_events = []
+            string_hover = None
+            string_erase_point = None
             if string_mode:
                 synth.set_params(False, [], waveform)
+
+                # Right hand draws; when both are visible the left hand is the
+                # eraser.  With only one hand, that hand draws and `X` deletes.
                 draw_hand = rh or lh
                 if draw_hand is not None:
                     tip = lm_px(draw_hand, INDEX, W, H)
@@ -331,6 +341,24 @@ def main():
                 committed = string_drawer.update(tip, pinch)
                 if committed is not None:
                     string_game.add_string(committed[0], committed[1], W, H)
+
+                erase_hand = lh if rh is not None else None
+                if erase_hand is not None:
+                    erase_tip = lm_px(erase_hand, INDEX, W, H)
+                    erase_pinch = measure_hand(
+                        _landmark_map(erase_hand, W, H))["pinch"]
+                    string_erase_point = erase_tip
+                    string_hover = string_game.nearest(
+                        erase_tip[0], erase_tip[1], STRINGBALL_ERASE_RADIUS)
+                    if string_eraser.update(erase_pinch):
+                        removed = string_game.remove_nearest(
+                            erase_tip[0], erase_tip[1], STRINGBALL_ERASE_RADIUS)
+                        if removed is not None:
+                            log.info("Removed string %s", removed.note)
+                        string_hover = None
+                else:
+                    string_eraser.reset()
+
                 string_events = string_game.update(frame_dt, W, H)
                 for event in string_events:
                     synth.pluck(event.freq, event.velocity,
@@ -505,7 +533,12 @@ def main():
             col = STATE_COLOR.get(display_state, NEAR_WHITE)
 
             if string_mode:
-                draw_stringball(frame, string_game, string_drawer.preview, W, H)
+                draw_stringball(
+                    frame, string_game, string_drawer.preview, W, H,
+                    hover_uid=(string_hover.uid if string_hover else None),
+                    erase_point=string_erase_point,
+                    erase_radius=STRINGBALL_ERASE_RADIUS,
+                )
             else:
                 if state == "IDLE":
                     h = lh or rh
@@ -554,6 +587,7 @@ def main():
             elif key == ord("b"):
                 string_mode = not string_mode
                 string_drawer.cancel()
+                string_eraser.reset()
                 synth.release_hold()
                 synth.clear_plucks()
                 for det in knob_dets.values():
@@ -581,8 +615,17 @@ def main():
                         midi.send_pitch(None)
                     log.info("STRING BALL OFF")
             elif key == ord("x") and string_mode:
-                string_game.clear_strings()
-                log.info("Strings cleared.")
+                hand = rh or lh
+                if hand is None:
+                    log.info("Point at a string to delete it.")
+                else:
+                    tip = lm_px(hand, INDEX, W, H)
+                    removed = string_game.remove_nearest(
+                        tip[0], tip[1], STRINGBALL_ERASE_RADIUS)
+                    if removed is None:
+                        log.info("No string within reach.")
+                    else:
+                        log.info("Removed string %s", removed.note)
             elif key == ord("r"):
                 if not recording:
                     synth.start_recording()

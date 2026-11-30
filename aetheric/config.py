@@ -49,7 +49,7 @@ _DEFAULTS: dict = {
         "hit_cooldown": 0.08, "min_impact": 80.0,
         "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 55.0,
         "pluck_decay": 0.9, "max_voices": 8,
-        "draw_close": 0.55, "draw_open": 0.85,
+        "draw_close": 0.55, "draw_open": 0.85, "erase_radius": 48.0,
         "substep": 0.0041666667, "max_substeps": 12,
     },
     "knob": {
@@ -209,6 +209,7 @@ STRINGBALL_PLUCK_DECAY  = float(_cfg["stringball"]["pluck_decay"])
 STRINGBALL_MAX_VOICES   = int(_cfg["stringball"]["max_voices"])
 STRINGBALL_DRAW_CLOSE   = float(_cfg["stringball"]["draw_close"])
 STRINGBALL_DRAW_OPEN    = float(_cfg["stringball"]["draw_open"])
+STRINGBALL_ERASE_RADIUS = float(_cfg["stringball"]["erase_radius"])
 STRINGBALL_SUBSTEP      = float(_cfg["stringball"]["substep"])
 STRINGBALL_MAX_SUBSTEPS = int(_cfg["stringball"]["max_substeps"])
 

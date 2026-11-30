@@ -5,7 +5,7 @@ import random
 import pytest
 
 from aetheric.stringball import (
-    Ball, BallGameConfig, StringBallGame, StringDrawer,
+    Ball, BallGameConfig, StringBallGame, StringDrawer, StringEraser,
 )
 from aetheric.tuning import (
     nearest_scale_freq, note_to_hz, scale_steps,
@@ -96,6 +96,44 @@ class TestPhysics:
         assert game.misses == 1
         assert game.combo == 0
         assert game.ball.y < 720
+
+
+class TestRemoval:
+    def test_remove_nearest_deletes_only_that_string(self):
+        game = _game()
+        first = game.add_string((100, 200), (500, 200), 1280, 720)
+        second = game.add_string((100, 500), (500, 500), 1280, 720)
+        removed = game.remove_nearest(300, 210, 40.0)
+        assert removed is first
+        assert first not in game.strings
+        assert second in game.strings
+
+    def test_nothing_is_removed_outside_the_radius(self):
+        game = _game()
+        game.add_string((100, 200), (500, 200), 1280, 720)
+        assert game.remove_nearest(900, 600, 40.0) is None
+        assert len(game.strings) == 1
+
+    def test_nearest_returns_a_line_within_radius(self):
+        game = _game()
+        string = game.add_string((100, 200), (500, 200), 1280, 720)
+        assert game.nearest(300, 230, 40.0) is string
+        assert game.nearest(300, 260, 40.0) is None
+
+
+class TestStringEraser:
+    def test_only_the_rising_edge_erases(self):
+        eraser = StringEraser(close_below=0.60, open_above=0.90)
+        assert eraser.update(0.40) is True
+        assert eraser.update(0.40) is False   # still pinched: no repeat
+        assert eraser.update(1.00) is False
+        assert eraser.update(0.40) is True    # released and pinched again
+
+    def test_lost_hand_resets(self):
+        eraser = StringEraser()
+        eraser.update(0.40)
+        assert eraser.update(None) is False
+        assert eraser.pinching is False
 
 
 class TestStringDrawer:
