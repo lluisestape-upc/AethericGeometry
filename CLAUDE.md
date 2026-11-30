@@ -92,17 +92,22 @@ Webcam frame → flip → MediaPipe RGB → assign_hands()
 | `POLIGONO` | kiss or pyramid from HILO | kiss → HILO |
 
 `STRINGS` is an orthogonal game mode toggled with `b`, not a fourth gesture state.
-The right hand pinch-drags to commit a straight string; its midpoint height sets
-a scale-quantised pitch. Balls drop from the crosshair every `spawn_interval`
-(up to `max_balls`), bounce off the strings, and each first contact triggers a
-polyphonic pluck voice. Pinching within `spawn_grab_radius` of the crosshair
-drags the drop point; `[` / `]` adjust the fall-speed multiplier at runtime.
+`S` and `B` share one string board; switching modes keeps every string. In `S`
+there is no ball: an open fingertip crossing a string plucks it (note + sparks +
+line flare), and pinching an endpoint drags it, so two hands can stretch both
+ends. Pitch is re-derived whenever an endpoint moves, from midpoint height plus
+length (shorter and higher = higher), then scale-quantised. In `B`, the right
+hand pinch-drags to commit strings, left erases, and balls drop from the
+crosshair every `spawn_interval` (up to `max_balls`). Ball strings and hand
+plucks share the same cooldown/voice path, and every ball contact recolours the
+ball to the hit string's pitch colour. Pinching within `spawn_grab_radius` of
+the crosshair drags the drop point; `[` / `]` adjust the fall-speed multiplier.
 With both hands visible the right hand draws and the left erases; with one hand,
 pinching near a string erases and pinching empty space draws. The left pinch
 point is the thumb-index midpoint; hovering within `erase_radius` highlights a
 string, pinching arms it (red), and **releasing** deletes it. Moving away before
-release cancels. `x` deletes the string nearest the drawing hand. While it is
-on, the gesture state machine and hold are bypassed.
+release cancels. `x` deletes the string nearest the drawing hand. While either
+mode is on, the gesture state machine and hold are bypassed.
 
 ## Gesture Definitions
 
@@ -294,9 +299,10 @@ rotates the hand, which is exactly when a vertical test stops working.
 | Tab | Next effect |
 | `1`–`7` | Select effect directly |
 | `z` `x` `c` `v` | Sine / saw / square / triangle |
+| `s` | Toggle string performance mode |
 | `b` | Toggle string-ball game |
-| `x` (in game) | Delete the string nearest the drawing hand |
-| `[` / `]` (in game) | Slower / faster ball fall |
+| `x` (string modes) | Delete the string nearest the drawing hand |
+| `[` / `]` (in ball) | Slower / faster ball fall |
 
 ## Configuration
 

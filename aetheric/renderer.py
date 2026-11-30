@@ -24,6 +24,7 @@ make six things shout equally and leave nothing to mark the one that matters.
 Layout constants come from ``ui.metrics(frame_height)`` so the HUD holds its
 proportions from a small window up to fullscreen.
 """
+import math
 import time
 
 import cv2
@@ -42,22 +43,23 @@ NEON_PINK = (255, 128, 206)
 WARM_RED = (96, 96, 255)
 
 STATE_COLOR = {"IDLE": TEXT_DIM, "HILO": NEON_GREEN, "POLIGONO": NEON_CYAN,
-               "STRINGBALL": NEON_PINK}
+               "STRINGBALL": NEON_PINK, "STRINGPLAY": NEON_GREEN}
 
 _STATE_LABEL = {"IDLE": "IDLE", "HILO": "THREAD", "POLIGONO": "POLYGON",
-                "STRINGBALL": "STRINGS"}
+                "STRINGBALL": "BALL", "STRINGPLAY": "STRINGS"}
 
 _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
-    "STRINGBALL": ("Pinch crosshair = drop point  ·  [ ] speed  ·  right pinch draws", ""),
+    "STRINGPLAY": ("Open hand strums  ·  pinch an endpoint to stretch", ""),
+    "STRINGBALL": ("Right draws  ·  left erases  ·  pinch crosshair = drop", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
 _KEYBINDS = (("H", "hold"), ("G", "release"), ("Tab", "next"),
-             ("1-7", "effect"), ("Z X C V", "wave"), ("B", "ball"),
-             ("R", "rec"), ("Q", "quit"))
+             ("1-7", "effect"), ("Z X C V", "wave"), ("S", "strings"),
+             ("B", "ball"), ("R", "rec"), ("Q", "quit"))
 
 #: BGR colours by pitch class, C through B.  Strings carry only the class;
 #: the palette lives here with the other rendering decisions.
@@ -185,7 +187,7 @@ def draw_hints(img, state: str, recording: bool = False):
         # "GESTURE:" and "STOP:" label what each half is, so the line reads as
         # two named facts rather than one run-on sentence.
         left, right_hint = _HINTS.get(state, ("", ""))
-        left_label = "PLAY:" if state == "STRINGBALL" else "GESTURE:"
+        left_label = "PLAY:" if state.startswith("STRING") else "GESTURE:"
         x = pad
         o.text(x, cy, left_label, size=m.px(10), kind="label", fill=ui.TEXT,
                alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.9))
@@ -326,13 +328,15 @@ _ball_hud_cache = ui.TileCache()
 
 def draw_stringball(img, game, preview, W: int, H: int,
                     hover_uid=None, erase_point=None, erase_radius: float = 0.0,
-                    erasing: bool = False, spawn_dragging: bool = False):
-    """Strings, ball, trail, hit ripples and the score panel.
+                    erasing: bool = False, spawn_dragging: bool = False,
+                    grabbed_endpoints=None):
+    """Strings, balls, sparks and the score panel, shared by S and B.
 
     ``hover_uid`` is the string the left hand would delete right now; it gets
     a white outline while hovering and a red one while the pinch is held, so
     deleting is not a blind action.
     """
+    grabbed_endpoints = grabbed_endpoints or set()
     # ── strings ─────────────────────────────────────────────────────────────
     hover_colour = WARM_RED if erasing else NEAR_WHITE
     for string in game.strings:
@@ -344,11 +348,36 @@ def draw_stringball(img, game, preview, W: int, H: int,
         if string.uid == hover_uid:
             cv2.line(img, (ax, ay), (bx, by), hover_colour,
                      thickness + 7, cv2.LINE_AA)
+        if string.flash > 0.0:
+            # Plucked strings flare white before settling back to their colour.
+            flare = min(1.0, string.flash / 0.25)
+            cv2.line(img, (ax, ay), (bx, by), NEAR_WHITE,
+                     thickness + 3 + int(4 * flare), cv2.LINE_AA)
         cv2.line(img, (ax, ay), (bx, by), glow, thickness + 6, cv2.LINE_AA)
         cv2.line(img, (ax, ay), (bx, by), colour, thickness, cv2.LINE_AA)
-        for px, py in ((ax, ay), (bx, by)):
+        if string.flash > 0.0:
+            # A short standing-wave wobble, pinned at both ends.  This is what
+            # reads as "the string is still moving" after a pluck.
+            dx, dy = bx - ax, by - ay
+            length = math.hypot(dx, dy)
+            if length > 1e-6:
+                nx, ny = -dy / length, dx / length
+                flare = min(1.0, string.flash / 0.25)
+                phase = time.time() * 36.0
+                points = []
+                for i in range(25):
+                    t = i / 24.0
+                    offset = (math.sin(t * math.pi * 4.0 + phase)
+                              * math.sin(t * math.pi) * (6.0 + 8.0 * flare))
+                    points.append((int(ax + t * dx + nx * offset),
+                                   int(ay + t * dy + ny * offset)))
+                cv2.polylines(img, [np.array(points, dtype=np.int32)], False,
+                              NEAR_WHITE, max(2, thickness), cv2.LINE_AA)
+        for end, (px, py) in (("a", (ax, ay)), ("b", (bx, by))):
             cv2.circle(img, (px, py), 5, colour, -1, cv2.LINE_AA)
             cv2.circle(img, (px, py), 2, NEAR_WHITE, -1, cv2.LINE_AA)
+            if (string.uid, end) in grabbed_endpoints:
+                cv2.circle(img, (px, py), 12, NEAR_WHITE, 2, cv2.LINE_AA)
         if string.uid == hover_uid:
             mx, my = string.midpoint
             cv2.circle(img, (int(mx), int(my)), 9, hover_colour, 1, cv2.LINE_AA)
@@ -367,7 +396,7 @@ def draw_stringball(img, game, preview, W: int, H: int,
         cv2.circle(img, (int(ax), int(ay)), 5, _ACCENT_BGR, 1, cv2.LINE_AA)
 
     # ── drop point (pinch it to drag) ───────────────────────────────────────
-    if game.spawn_point is not None:
+    if game.balls_enabled and game.spawn_point is not None:
         sx, sy = int(game.spawn_point[0]), int(game.spawn_point[1])
         marker = _ACCENT_BGR if spawn_dragging else NEAR_WHITE
         cv2.line(img, (sx - 14, sy), (sx + 14, sy), marker, 1, cv2.LINE_AA)
@@ -378,6 +407,8 @@ def draw_stringball(img, game, preview, W: int, H: int,
 
     # ── balls and trails ────────────────────────────────────────────────────
     for ball in game.balls:
+        ball_colour = (NEON_PINK if ball.pitch_class is None
+                       else _PITCH_COLOURS[ball.pitch_class % len(_PITCH_COLOURS)])
         n = len(ball.trail)
         for i, (tx, ty) in enumerate(ball.trail):
             radius = max(1, int(2 + 5 * i / max(1, n - 1)))
@@ -387,7 +418,9 @@ def draw_stringball(img, game, preview, W: int, H: int,
         by = int(ball.y)
         r = max(4, int(ball.radius))
         cv2.circle(img, (bx, by), r + 3, NEAR_WHITE, 1, cv2.LINE_AA)
-        cv2.circle(img, (bx, by), r, NEON_PINK, -1, cv2.LINE_AA)
+        if ball.flash > 0.0:
+            cv2.circle(img, (bx, by), r + 7, NEAR_WHITE, 2, cv2.LINE_AA)
+        cv2.circle(img, (bx, by), r, ball_colour, -1, cv2.LINE_AA)
         cv2.circle(img, (bx - max(2, r // 3), by - max(2, r // 3)),
                    max(2, r // 4), (255, 255, 255), -1, cv2.LINE_AA)
 
@@ -398,12 +431,27 @@ def draw_stringball(img, game, preview, W: int, H: int,
         cv2.circle(img, (int(ripple.x), int(ripple.y)), radius,
                    NEON_CYAN, max(1, int(3 * (1.0 - t))), cv2.LINE_AA)
 
+    # ── sparks: string colour with a warm core ──────────────────────────────
+    for i, spark in enumerate(game.sparks):
+        t = min(1.0, spark.age / max(1e-6, spark.life))
+        colour = _PITCH_COLOURS[spark.pitch_class % len(_PITCH_COLOURS)]
+        if i % 3 == 0:
+            colour = (40, 170, 255)       # warm ember
+        faded = tuple(int(c * (1.0 - 0.75 * t)) for c in colour)
+        x, y = int(spark.x), int(spark.y)
+        cv2.line(img, (x, y),
+                 (int(spark.x - spark.vx * 0.018),
+                  int(spark.y - spark.vy * 0.018)),
+                 faded, max(1, int(2 * (1.0 - t))), cv2.LINE_AA)
+        cv2.circle(img, (x, y), max(1, int(2.5 * (1.0 - t))), faded, -1,
+                   cv2.LINE_AA)
+
     # ── score panel ─────────────────────────────────────────────────────────
     m = ui.metrics(H)
     pw, ph = m.px(220), m.px(100)
     speed_key = round(game.fall_speed, 1)
     key = (H, game.score, game.combo, game.best_combo, len(game.strings),
-           speed_key, len(game.balls))
+           speed_key, len(game.balls), game.balls_enabled)
     cached = _ball_hud_cache.get(key)
     if cached is None:
         o = ui.Overlay(pw, ph)
@@ -425,8 +473,11 @@ def draw_stringball(img, game, preview, W: int, H: int,
         o.text(pw - m.px(16), m.px(42), f"{len(game.strings)} STRINGS",
                size=m.px(10), kind="label", fill=ui.MUTED, anchor="rm",
                tracking=m.px(0.6))
-        o.text(m.px(16), m.px(78),
-               f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS",
+        if game.balls_enabled:
+            footer = f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS"
+        else:
+            footer = f"FREE PLAY  ·  {len(game.strings)} STRINGS"
+        o.text(m.px(16), m.px(78), footer,
                size=m.px(9), kind="label", fill=ui.FAINT,
                alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.8))
         cached = _ball_hud_cache.put(key, o.rasterize())

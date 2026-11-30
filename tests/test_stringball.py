@@ -5,8 +5,8 @@ import random
 import pytest
 
 from aetheric.stringball import (
-    Ball, BallGameConfig, SpawnDragger, StringBallGame, StringDrawer,
-    StringEraser,
+    Ball, BallGameConfig, EndpointGrabber, SpawnDragger, StringBallGame,
+    StringDrawer, StringEraser, segment_intersection,
 )
 from aetheric.tuning import (
     nearest_scale_freq, note_to_hz, scale_steps,
@@ -58,6 +58,126 @@ class TestStrings:
         assert first not in game.strings
 
 
+class TestEndpointEditing:
+    def test_moving_an_endpoint_changes_length_and_pitch(self):
+        game = _game()
+        string = game.add_string((300, 600), (900, 600), 1280, 720)
+        before = string.freq
+        game.move_endpoint(string.uid, "b", 360, 600, 1280, 720)
+        assert string.freq > before          # shorter string = higher
+        assert string.note
+
+    def test_moving_both_ends_down_lowers_pitch(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        before = string.freq
+        game.move_endpoint(string.uid, "a", 300, 700, 1280, 720)
+        game.move_endpoint(string.uid, "b", 900, 700, 1280, 720)
+        assert string.freq < before
+
+    def test_endpoints_are_clamped(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        game.move_endpoint(string.uid, "a", -100, 9999, 1280, 720)
+        assert string.a == (0.0, 720.0)
+
+    def test_nearest_endpoint(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        assert game.nearest_endpoint(310, 410, 40) == (string, "a")
+        assert game.nearest_endpoint(890, 390, 40) == (string, "b")
+        assert game.nearest_endpoint(600, 400, 40) is None
+
+
+class TestPluck:
+    def test_crossing_a_string_plucks_it(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        events = game.pluck_path((600, 300), (600, 500), speed=400)
+        assert len(events) == 1
+        assert events[0].uid == string.uid
+        assert string.flash > 0.0
+        assert game.sparks
+        assert game.score == 1
+
+    def test_slow_or_missing_crossing_does_not_pluck(self):
+        game = _game()
+        game.add_string((300, 400), (900, 400), 1280, 720)
+        assert game.pluck_path((600, 300), (600, 500), speed=50) == []
+        assert game.pluck_path((600, 300), (600, 350), speed=400) == []
+
+    def test_pluck_cooldown(self):
+        game = _game()
+        game.add_string((300, 400), (900, 400), 1280, 720)
+        assert len(game.pluck_path((600, 300), (600, 500), 400)) == 1
+        assert game.pluck_path((600, 500), (600, 300), 400) == []
+
+    def test_sparks_expire(self):
+        game = _game()
+        game.enter_mode(False, 1280, 720)       # S mode: update still ages sparks
+        game.add_string((300, 400), (900, 400), 1280, 720)
+        game.pluck_path((600, 300), (600, 500), 400)
+        assert game.sparks
+        for _ in range(40):
+            game.update(1.0 / 30.0, 1280, 720)
+        assert game.sparks == []
+
+
+class TestModes:
+    def test_entering_s_mode_keeps_strings_and_removes_balls(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        game.enter_mode(False, 1280, 720)
+        assert string in game.strings
+        assert game.balls == []
+        assert game.balls_enabled is False
+
+    def test_entering_b_mode_spawns_and_keeps_strings(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        game.enter_mode(False, 1280, 720)
+        game.enter_mode(True, 1280, 720)
+        assert string in game.strings
+        assert len(game.balls) == 1
+
+    def test_s_mode_time_advances_for_cooldowns(self):
+        game = _game()
+        game.enter_mode(False, 1280, 720)
+        before = game.time
+        game.update(1.0 / 30.0, 1280, 720)
+        assert game.time > before
+        assert game.balls == []
+
+
+class TestEndpointGrabber:
+    def test_grabs_and_holds_one_endpoint(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        grabber = EndpointGrabber(grab_radius=50, close_below=0.60,
+                                  open_above=0.90)
+        assert grabber.update((310, 410), 0.40, game) == (string.uid, "a")
+        assert grabber.grab == (string.uid, "a")
+        assert grabber.update((200, 200), 0.40, game) == (string.uid, "a")
+        assert grabber.update((200, 200), 1.00, game) is None
+        assert grabber.grab is None
+
+    def test_allow_grab_false_does_not_start(self):
+        game = _game()
+        string = game.add_string((300, 400), (900, 400), 1280, 720)
+        grabber = EndpointGrabber(grab_radius=50)
+        assert grabber.update((310, 410), 0.40, game, allow_grab=False) is None
+        assert grabber.grab is None
+
+
+class TestSegmentIntersection:
+    def test_crossing_segments(self):
+        point = segment_intersection((0, 0), (10, 10), (0, 10), (10, 0))
+        assert point == pytest.approx((5.0, 5.0))
+
+    def test_non_crossing(self):
+        assert segment_intersection((0, 0), (1, 1), (5, 5), (6, 6)) is None
+
+
 class TestPhysics:
     def test_collision_plays_a_note_and_bounces(self):
         game = _game()
@@ -74,6 +194,9 @@ class TestPhysics:
         assert game.balls[0].vy < 0.0      # reflected upwards
         assert game.score >= 1
         assert game.combo >= 1
+        assert game.balls[0].pitch_class == string.pitch_class
+        assert string.flash > 0.0
+        assert game.sparks
 
     def test_same_string_has_a_cooldown(self):
         game = _game(hit_cooldown=0.08)

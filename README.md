@@ -33,14 +33,15 @@ A webcam feed is processed frame-by-frame by [MediaPipe](https://mediapipe.dev/)
 
 ## What it does
 
-The instrument has three gesture states, plus a hand-drawn string-ball game. You move between states with gestures; each state hears the geometry differently.
+The instrument has three gesture states, plus a shared hand-drawn string board with two modes: free performance (`S`) and a ball game (`B`). You move between states with gestures; each state hears the geometry differently.
 
 | State | What you see | What you hear |
 |---|---|---|
 | **IDLE** | Hand skeleton + pinch guides | Silence. One hand's extended-finger count selects the waveform. |
 | **HILO** | A line between your index fingers | One pentatonic note — the distance between your hands sets the pitch. |
 | **POLYGON** | A filled polygon traced by your fingertips | A just-intonation chord — its position, area and shape control pitch, filter, reverb and tremolo. |
-| **STRINGS** (`B`) | Hand-drawn lines and a falling ball | Each line is a string; the ball bounces off it and every first contact plays that string's note. |
+| **STRINGS** (`S`) | Hand-drawn strings, pluck sparks and line flare | Pluck a string with an open hand; pinch and drag either endpoint to stretch it and change pitch. |
+| **BALL** (`B`) | The same strings plus falling balls | Ball hits a string, plays its note and takes that string's colour; the ball and hands can both pluck. |
 
 You enter HILO with a **double pinch** (both hands pinch at once), promote it to a chord with a **kiss** or a **pyramid**, and add voices by pinching more fingers to your thumbs. Nothing is menu-driven: the sound is a continuous function of where your hands are.
 
@@ -96,16 +97,32 @@ No Python? A prebuilt Windows binary is produced by `packaging\build.bat` at `di
 
 Effect unlocks scale with vertex count: **4 vertices** unlock the filter (Y-axis), **6** unlock reverb (polygon area), **8** unlock tremolo (aspect ratio).
 
-### STRINGS (`B`)
-A small music game layered over the instrument. It uses the same camera and skeleton, but the hands draw the board instead of playing notes directly.
+### STRINGS (`S`)
+A performance surface over the same strings you draw in B. S and B share one board: switching modes keeps every string.
 
 | Gesture / key | Effect |
 |---|---|
-| Right-hand pinch, drag, release | Draw one straight string; its height sets its pitch |
+| Open hand / finger sweeping across a string | Pluck it: note, sparks and a line flare |
+| Pinch an endpoint within `endpoint_grab_radius` | Drag that end; with two hands you can hold both ends |
+| Move an endpoint | Length and midpoint height change the pitch; shorter and higher = higher |
+| `X` | Delete the string nearest the hand |
+| `B` | Switch to the ball game, keeping the strings |
+| `S` | Leave the string board and return to the gesture states |
+
+Pitch is quantised, so random dragging still fits the scale; crossing a boundary changes the note and its colour. The fire is visual: every pluck spawns sparks in the string's colour with a warm ember core, and the line flares white for a moment.
+
+### BALL (`B`)
+The same board plus falling balls. The hands can still pluck and stretch strings; the ball adds rhythm.
+
+| Gesture / key | Effect |
+|---|---|
+| Right-hand pinch, drag, release | Draw one straight string; its pitch comes from height and length |
 | Left hand hover, pinch, release | Delete the highlighted string |
+| Pinch an endpoint | Drag that end; pitch follows length and height |
 | Pinch the crosshair and drag | Move the drop point anywhere on screen |
 | Balls dropping every `spawn_interval` | Up to `max_balls` at once; bounce off strings |
 | First contact with a string | Plays that string's note; impact speed sets velocity |
+| Ball contact | The ball recolours to the hit string's colour, every contact |
 | `[` / `]` | Slow down / speed up the fall |
 | `X` | Delete the string nearest the drawing hand |
 | `B` | Leave the game and return to the gesture states |
@@ -118,7 +135,7 @@ Balls are released on a timer (default every 2 s, up to 5 at once) from the cros
 
 **Only one hand visible:** pinch in empty space to draw, or pinch near a highlighted line to erase it. The one hand is not locked to a single role. If no line highlights, the pinch point is too far away; move closer or raise `erase_radius` / `erase_close` in `config.yaml`.
 
-Pitch is quantised to the configured scale, so lines drawn at random heights still fit together. The ball loses a combo and respawns when it falls off the bottom.
+A pinch that starts within `endpoint_grab_radius` of an endpoint grabs the endpoint instead of drawing or erasing. Priority order in B: drop marker → endpoint → draw/erase; in S there is no marker or draw/erase, so a pinch only grabs endpoints.
 
 ### Runtime keys
 | Key | Action | Key | Action |
@@ -127,8 +144,8 @@ Pitch is quantised to the configured scale, so lines drawn at random heights sti
 | `f` | Toggle fullscreen | Tab | Next effect (for the hold knob) |
 | `m` | Toggle mirror | `1`–`7` | Select effect directly |
 | `r` | Start / stop WAV recording | `z` `x` `c` `v` | Sine / saw / square / triangle |
-| `b` | Toggle string-ball game | `x` (in game) | Delete nearest string |
-| `[` / `]` (in game) | Slower / faster ball fall | | |
+| `s` | Toggle string performance mode | `b` | Toggle string-ball game |
+| `x` (string modes) | Delete nearest string | `[` / `]` (in ball) | Slower / faster fall |
 
 ---
 
@@ -337,7 +354,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (230 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (245 passing, 1 platform skip).
 
 ---
 

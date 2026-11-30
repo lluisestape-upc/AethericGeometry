@@ -46,7 +46,8 @@ _DEFAULTS: dict = {
         "max_strings": 12, "min_length": 50.0,
         "root_note": "A3", "scale": "pentatonic_major",
         "lo_hz": 130.81, "hi_hz": 1046.50,
-        "hit_cooldown": 0.08, "min_impact": 80.0,
+        "hit_cooldown": 0.08, "min_impact": 80.0, "pluck_min_speed": 150.0,
+        "endpoint_grab_radius": 44.0,
         "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 0.0,
         "spawn_interval": 2.0, "max_balls": 5, "fall_speed": 0.75,
         "spawn_grab_radius": 60.0,
@@ -205,6 +206,9 @@ STRINGBALL_LO_HZ        = float(_cfg["stringball"]["lo_hz"])
 STRINGBALL_HI_HZ        = float(_cfg["stringball"]["hi_hz"])
 STRINGBALL_HIT_COOLDOWN = float(_cfg["stringball"]["hit_cooldown"])
 STRINGBALL_MIN_IMPACT   = float(_cfg["stringball"]["min_impact"])
+STRINGBALL_PLUCK_MIN_SPEED = float(_cfg["stringball"]["pluck_min_speed"])
+STRINGBALL_ENDPOINT_GRAB_RADIUS = float(
+    _cfg["stringball"]["endpoint_grab_radius"])
 STRINGBALL_SPAWN_X      = float(_cfg["stringball"]["spawn_x"])
 STRINGBALL_SPAWN_Y      = float(_cfg["stringball"]["spawn_y"])
 STRINGBALL_SPAWN_JITTER = float(_cfg["stringball"]["spawn_jitter"])

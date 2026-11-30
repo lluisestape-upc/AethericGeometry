@@ -40,6 +40,7 @@ class String:
     pitch_class: int
     thickness: float = 3.5
     last_hit: float = -1e9
+    flash: float = 0.0
 
     @property
     def midpoint(self) -> tuple[float, float]:
@@ -72,6 +73,8 @@ class Ball:
     vy: float = 0.0
     radius: float = 12.0
     trail: list[tuple[float, float]] = field(default_factory=list)
+    pitch_class: int | None = None
+    flash: float = 0.0
 
 
 @dataclass
@@ -81,6 +84,17 @@ class Ripple:
     note: str
     age: float = 0.0
     life: float = 0.55
+
+
+@dataclass
+class Spark:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    age: float
+    life: float
+    pitch_class: int
 
 
 @dataclass
@@ -96,6 +110,7 @@ class BallGameConfig:
     hi_hz: float = 1046.50
     hit_cooldown: float = 0.08
     min_impact: float = 80.0
+    pluck_min_speed: float = 150.0
     spawn_x: float = 0.5
     spawn_y: float = 0.08
     spawn_jitter: float = 0.0
@@ -106,6 +121,23 @@ class BallGameConfig:
     pluck_decay: float = 0.9
     substep: float = 1.0 / 240.0
     max_substeps: int = 12
+
+
+def segment_intersection(p1: tuple[float, float], p2: tuple[float, float],
+                         q1: tuple[float, float],
+                         q2: tuple[float, float]) -> tuple[float, float] | None:
+    """Intersection point of two segments, or None if they do not cross."""
+    rx, ry = p2[0] - p1[0], p2[1] - p1[1]
+    sx, sy = q2[0] - q1[0], q2[1] - q1[1]
+    denom = rx * sy - ry * sx
+    if abs(denom) < 1e-9:
+        return None
+    qpx, qpy = q1[0] - p1[0], q1[1] - p1[1]
+    t = (qpx * sy - qpy * sx) / denom
+    u = (qpx * ry - qpy * rx) / denom
+    if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
+        return (p1[0] + t * rx, p1[1] + t * ry)
+    return None
 
 
 class StringBallGame:
@@ -122,6 +154,8 @@ class StringBallGame:
         self.spawn_point: tuple[float, float] | None = None
         self.events: list[NoteEvent] = []
         self.ripples: list[Ripple] = []
+        self.sparks: list[Spark] = []
+        self.balls_enabled = True
         self.score = 0
         self.combo = 0
         self.best_combo = 0
@@ -137,11 +171,18 @@ class StringBallGame:
 
     # ── Setup ────────────────────────────────────────────────────────────────
     def reset(self, W: int, H: int) -> None:
-        self._W, self._H = int(W), int(H)
+        """Clear the board and start a fresh round in the current mode."""
         self.strings.clear()
+        self.enter_mode(self.balls_enabled, W, H)
+
+    def enter_mode(self, balls_enabled: bool, W: int, H: int) -> None:
+        """Start S (strings only) or B (ball game) without clearing strings."""
+        self.balls_enabled = bool(balls_enabled)
+        self._W, self._H = int(W), int(H)
         self.balls.clear()
         self.events.clear()
         self.ripples.clear()
+        self.sparks.clear()
         self.score = 0
         self.combo = 0
         self.best_combo = 0
@@ -153,7 +194,8 @@ class StringBallGame:
             self.spawn_point = (W * self.cfg.spawn_x, H * self.cfg.spawn_y)
         else:
             self.set_spawn(self.spawn_point[0], self.spawn_point[1], W, H)
-        self._spawn_ball()
+        if self.balls_enabled:
+            self._spawn_ball()
 
     def clear_strings(self) -> None:
         self.strings.clear()
@@ -193,6 +235,25 @@ class StringBallGame:
         ))
 
     # ── Strings ──────────────────────────────────────────────────────────────
+    def _update_string_pitch(self, string: String, W: int, H: int) -> None:
+        """Pitch from both height and length: shorter and higher = higher.
+
+        Moving the whole line vertically changes the midpoint term; stretching
+        either endpoint changes the length term.  The result is quantised, so
+        dragging across a boundary changes the note (and its colour) exactly
+        once, not continuously.
+        """
+        mid_y = string.midpoint[1]
+        height_term = max(0.0, min(1.0, 1.0 - mid_y / max(H, 1)))
+        length_term = 1.0 - max(0.0, min(1.0, string.length / max(W * 0.6, 1.0)))
+        norm = max(0.0, min(1.0, 0.6 * height_term + 0.4 * length_term))
+        freq = nearest_scale_freq(
+            pitch_from_norm(norm, lo=self.cfg.lo_hz, hi=self.cfg.hi_hz),
+            self._root_hz, self._steps)
+        string.freq = freq
+        string.note = freq_to_note(freq)
+        string.pitch_class = int(round(69 + 12.0 * math.log2(freq / 440.0))) % 12
+
     def add_string(self, a: tuple[float, float], b: tuple[float, float],
                    W: int, H: int) -> String | None:
         """Commit a drawn line as a string, or return None if it is too short."""
@@ -200,23 +261,100 @@ class StringBallGame:
         if length < self.cfg.min_length:
             return None
 
-        mid_y = (a[1] + b[1]) * 0.5
-        norm = max(0.0, min(1.0, 1.0 - mid_y / max(H, 1)))
-        freq = nearest_scale_freq(
-            pitch_from_norm(norm, lo=self.cfg.lo_hz, hi=self.cfg.hi_hz),
-            self._root_hz, self._steps)
-        pitch_class = int(round(69 + 12.0 * math.log2(freq / 440.0))) % 12
-
         string = String(
             uid=self._next_uid, a=(float(a[0]), float(a[1])),
-            b=(float(b[0]), float(b[1])), freq=freq,
-            note=freq_to_note(freq), pitch_class=pitch_class,
+            b=(float(b[0]), float(b[1])), freq=440.0,
+            note="", pitch_class=0,
         )
+        self._update_string_pitch(string, W, H)
         self._next_uid += 1
         self.strings.append(string)
         if len(self.strings) > self.cfg.max_strings:
             self.strings.pop(0)
         return string
+
+    def nearest_endpoint(self, x: float, y: float,
+                         radius: float) -> tuple[String, str] | None:
+        """Nearest string endpoint within ``radius``, as ``(string, 'a'|'b')``."""
+        best = None
+        best_distance = float(radius)
+        for string in self.strings:
+            for end, point in (("a", string.a), ("b", string.b)):
+                distance = math.hypot(x - point[0], y - point[1])
+                if distance <= best_distance:
+                    best = (string, end)
+                    best_distance = distance
+        return best
+
+    def move_endpoint(self, uid: int, end: str, x: float, y: float,
+                      W: int, H: int) -> String | None:
+        """Move one endpoint, clamp it to the frame, and re-pitch the string."""
+        for string in self.strings:
+            if string.uid != uid:
+                continue
+            point = (max(0.0, min(float(W), float(x))),
+                     max(0.0, min(float(H), float(y))))
+            if end == "a":
+                string.a = point
+            else:
+                string.b = point
+            self._update_string_pitch(string, W, H)
+            return string
+        return None
+
+    def pluck_path(self, prev: tuple[float, float] | None,
+                   cur: tuple[float, float] | None,
+                   speed: float) -> list[NoteEvent]:
+        """Pluck every string crossed by a fingertip segment this frame."""
+        if prev is None or cur is None or speed < self.cfg.pluck_min_speed:
+            return []
+        events: list[NoteEvent] = []
+        for string in self.strings:
+            point = segment_intersection(prev, cur, string.a, string.b)
+            if point is None:
+                continue
+            event = self._pluck(string, point, speed)
+            if event is not None:
+                events.append(event)
+        return events
+
+    def _pluck(self, string: String, point: tuple[float, float],
+               impact: float, ball: Ball | None = None) -> NoteEvent | None:
+        if self.time - string.last_hit < self.cfg.hit_cooldown:
+            return None
+        string.last_hit = self.time
+        string.flash = 0.25
+
+        velocity = max(0.25, min(1.0, float(impact) / 900.0))
+        event = NoteEvent(
+            uid=string.uid, freq=string.freq, note=string.note,
+            velocity=velocity, impact=float(impact), point=point,
+        )
+        self.events.append(event)
+        self.ripples.append(Ripple(point[0], point[1], string.note))
+        self._spawn_sparks(point, string.pitch_class, velocity)
+        self.score += 1
+        self.combo += 1
+        self.best_combo = max(self.best_combo, self.combo)
+        if ball is not None:
+            ball.pitch_class = string.pitch_class
+            ball.flash = 0.18
+        return event
+
+    def _spawn_sparks(self, point: tuple[float, float], pitch_class: int,
+                      velocity: float) -> None:
+        count = 10 + int(10 * velocity)
+        for _ in range(count):
+            angle = self._rng.uniform(0.0, 2.0 * math.pi)
+            speed = self._rng.uniform(40.0, 230.0) * (0.6 + velocity)
+            self.sparks.append(Spark(
+                x=point[0], y=point[1],
+                vx=math.cos(angle) * speed,
+                vy=math.sin(angle) * speed - 70.0,
+                age=0.0,
+                life=self._rng.uniform(0.25, 0.55),
+                pitch_class=pitch_class,
+            ))
 
     def nearest(self, x: float, y: float, radius: float) -> String | None:
         """The closest string within ``radius`` pixels of a point."""
@@ -246,42 +384,63 @@ class StringBallGame:
         self.events = []
         dt = max(0.0, min(0.1, float(dt)))
 
-        interval = max(0.1, float(self.cfg.spawn_interval))
-        self._spawn_timer += dt
-        if (len(self.balls) < self.cfg.max_balls
-                and self._spawn_timer >= interval):
-            self._spawn_timer -= interval
-            self._spawn_ball()
-            if len(self.balls) >= self.cfg.max_balls:
-                # Do not bank a burst of spawns while the cap is reached.
-                self._spawn_timer = min(self._spawn_timer, interval)
+        if self.balls_enabled:
+            interval = max(0.1, float(self.cfg.spawn_interval))
+            self._spawn_timer += dt
+            if (len(self.balls) < self.cfg.max_balls
+                    and self._spawn_timer >= interval):
+                self._spawn_timer -= interval
+                self._spawn_ball()
+                if len(self.balls) >= self.cfg.max_balls:
+                    self._spawn_timer = min(self._spawn_timer, interval)
 
-        self._accum += dt
-        steps = 0
-        while self._accum >= self.cfg.substep and steps < self.cfg.max_substeps:
-            self._step(self.cfg.substep)
-            self._accum -= self.cfg.substep
-            steps += 1
+            self._accum += dt
+            steps = 0
+            while (self._accum >= self.cfg.substep
+                   and steps < self.cfg.max_substeps):
+                self._step(self.cfg.substep)
+                self._accum -= self.cfg.substep
+                steps += 1
+
+            for ball in list(self.balls):
+                ball.trail.append((ball.x, ball.y))
+                if len(ball.trail) > 18:
+                    ball.trail.pop(0)
+                if ball.y > H + ball.radius * 3:
+                    self.balls.remove(ball)
+                    self.misses += 1
+                    if not self.balls:
+                        self.combo = 0
+        else:
+            # Performance mode has no ball physics, but time still has to
+            # advance for hand-pluck cooldowns.
+            self.time += dt
+            self.balls.clear()
+            self._accum = 0.0
+            self._spawn_timer = 0.0
+
+        for string in self.strings:
+            string.flash = max(0.0, string.flash - dt)
+        for ball in self.balls:
+            ball.flash = max(0.0, ball.flash - dt)
+
+        for spark in self.sparks:
+            spark.age += dt
+            spark.x += spark.vx * dt
+            spark.y += spark.vy * dt
+            spark.vy += 320.0 * dt
+            spark.vx *= 0.99
+        self.sparks = [s for s in self.sparks if s.age < s.life]
 
         for ripple in self.ripples:
             ripple.age += dt
         self.ripples = [r for r in self.ripples if r.age < r.life]
 
-        for ball in list(self.balls):
-            ball.trail.append((ball.x, ball.y))
-            if len(ball.trail) > 18:
-                ball.trail.pop(0)
-            if ball.y > H + ball.radius * 3:
-                self.balls.remove(ball)
-                self.misses += 1
-                if not self.balls:
-                    self.combo = 0
-
         return list(self.events)
 
     def _step(self, dt: float) -> None:
         self.time += dt
-        W, H = self._W, self._H
+        W = self._W
         gravity = self.cfg.gravity * self._fall_speed
 
         for ball in self.balls:
@@ -323,19 +482,12 @@ class StringBallGame:
                     ball.vy *= 0.995
 
                 impact = abs(vn)
-                if (impact >= self.cfg.min_impact
-                        and self.time - string.last_hit >= self.cfg.hit_cooldown):
-                    string.last_hit = self.time
-                    velocity = max(0.25, min(1.0, impact / 900.0))
-                    event = NoteEvent(
-                        uid=string.uid, freq=string.freq, note=string.note,
-                        velocity=velocity, impact=impact, point=(cx, cy),
-                    )
-                    self.events.append(event)
-                    self.ripples.append(Ripple(cx, cy, string.note))
-                    self.score += 1
-                    self.combo += 1
-                    self.best_combo = max(self.best_combo, self.combo)
+                # Every contact recolours the ball, even if the string's
+                # note cooldown swallows the sound.
+                ball.pitch_class = string.pitch_class
+                ball.flash = 0.18
+                if impact >= self.cfg.min_impact:
+                    self._pluck(string, (cx, cy), impact, ball)
 
 
 class StringDrawer:
@@ -502,3 +654,49 @@ class SpawnDragger:
             self._dragging = False
             return False, None
         return True, point
+
+
+class EndpointGrabber:
+    """One hand's hold on a string endpoint.
+
+    A pinch that starts within ``grab_radius`` of an endpoint captures it;
+    the caller then feeds the current pinch point to ``move_endpoint`` every
+    frame.  Two hands hold two instances, which is what allows both ends to be
+    stretched at once.  Releasing lets go without moving anything else.
+    """
+
+    def __init__(self, grab_radius: float = 44.0, close_below: float = 0.55,
+                 open_above: float = 0.85):
+        if open_above <= close_below:
+            raise ValueError("open_above must exceed close_below")
+        self._grab_radius = max(0.0, float(grab_radius))
+        self._close = float(close_below)
+        self._open = float(open_above)
+        self._grab: tuple[int, str] | None = None
+
+    @property
+    def grab(self) -> tuple[int, str] | None:
+        return self._grab
+
+    def reset(self) -> None:
+        self._grab = None
+
+    def update(self, point: tuple[float, float] | None,
+               pinch: float | None, game: StringBallGame,
+               allow_grab: bool = True) -> tuple[int, str] | None:
+        if point is None or pinch is None:
+            self.reset()
+            return None
+
+        if self._grab is None:
+            if allow_grab and pinch < self._close:
+                hit = game.nearest_endpoint(
+                    point[0], point[1], self._grab_radius)
+                if hit is not None:
+                    self._grab = (hit[0].uid, hit[1])
+            return self._grab
+
+        if pinch > self._open:
+            self._grab = None
+            return None
+        return self._grab
