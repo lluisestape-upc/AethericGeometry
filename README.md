@@ -102,11 +102,13 @@ A small music game layered over the instrument. It uses the same camera and skel
 | Gesture / key | Effect |
 |---|---|
 | Right-hand pinch, drag, release | Draw one straight string; its height sets its pitch |
-| Left-hand pinch near a string | Delete that string; it is highlighted before you pinch |
+| Left hand hover, pinch, release | Delete the highlighted string |
 | Ball falling from the top crosshair | Falls under gravity; bounces off strings |
 | First contact with a string | Plays that string's note; impact speed sets velocity |
 | `X` | Delete the string nearest the drawing hand |
 | `B` | Leave the game and return to the gesture states |
+
+**Erasing, step by step:** the roles are fixed — right hand draws, left hand erases. Move the left hand so the point between thumb and index is within about 64 px of a line. The line turns white and a circle shows the erase radius. Pinch thumb to index: the line turns red (armed). Release the pinch to delete it. If you move away before releasing, nothing is deleted. Holding the pinch never deletes repeatedly — it is the release that commits. If no line highlights, the pinch point is too far away; move closer or raise `erase_radius` / `erase_close` in `config.yaml`. With only one hand visible, that hand keeps its fixed role; use `X` to delete the nearest string.
 
 Pitch is quantised to the configured scale, so lines drawn at random heights still fit together. The ball loses a combo and respawns when it falls off the bottom.
 
@@ -326,7 +328,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (219 passing, 1 platform skip).
+The suite runs with no camera, microphone or sound card — gesture, ball-physics, pluck and synth code is exercised through lightweight `SimpleNamespace` mocks (221 passing, 1 platform skip).
 
 ---
 

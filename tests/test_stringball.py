@@ -122,14 +122,25 @@ class TestRemoval:
 
 
 class TestStringEraser:
-    def test_only_the_rising_edge_erases(self):
-        eraser = StringEraser(close_below=0.60, open_above=0.90)
-        assert eraser.update(0.40) is True
-        assert eraser.update(0.40) is False   # still pinched: no repeat
-        assert eraser.update(1.00) is False
-        assert eraser.update(0.40) is True    # released and pinched again
+    def test_deletes_on_release_not_on_pinch_down(self):
+        eraser = StringEraser(close_below=0.70, open_above=1.00)
+        assert eraser.update(0.40) is False    # pinch starts, no delete yet
+        assert eraser.pinching is True
+        assert eraser.update(0.40) is False    # held: still no delete
+        assert eraser.update(1.20) is True     # released: delete
+        assert eraser.pinching is False
 
-    def test_lost_hand_resets(self):
+    def test_hysteresis_while_closed(self):
+        eraser = StringEraser(close_below=0.70, open_above=1.00)
+        eraser.update(0.40)
+        assert eraser.update(0.90) is False    # between: stays armed
+        assert eraser.pinching is True
+
+    def test_release_without_a_pinch_does_nothing(self):
+        eraser = StringEraser(close_below=0.70, open_above=1.00)
+        assert eraser.update(1.20) is False
+
+    def test_lost_hand_resets_without_deleting(self):
         eraser = StringEraser()
         eraser.update(0.40)
         assert eraser.update(None) is False

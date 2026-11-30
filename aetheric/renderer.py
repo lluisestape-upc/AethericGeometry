@@ -51,7 +51,7 @@ _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
-    "STRINGBALL": ("Right pinch draws  ·  left pinch erases the highlighted string", ""),
+    "STRINGBALL": ("Right pinch draws  ·  left: hover, pinch, release to erase", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
@@ -325,13 +325,16 @@ _ball_hud_cache = ui.TileCache()
 
 
 def draw_stringball(img, game, preview, W: int, H: int,
-                    hover_uid=None, erase_point=None, erase_radius: float = 0.0):
+                    hover_uid=None, erase_point=None, erase_radius: float = 0.0,
+                    erasing: bool = False):
     """Strings, ball, trail, hit ripples and the score panel.
 
     ``hover_uid`` is the string the left hand would delete right now; it gets
-    a white outline before the pinch, so deleting is not a blind action.
+    a white outline while hovering and a red one while the pinch is held, so
+    deleting is not a blind action.
     """
     # ── strings ─────────────────────────────────────────────────────────────
+    hover_colour = WARM_RED if erasing else NEAR_WHITE
     for string in game.strings:
         ax, ay = int(string.a[0]), int(string.a[1])
         bx, by = int(string.b[0]), int(string.b[1])
@@ -339,7 +342,7 @@ def draw_stringball(img, game, preview, W: int, H: int,
         glow = tuple(int(c * 0.28) for c in colour)
         thickness = max(2, int(string.thickness))
         if string.uid == hover_uid:
-            cv2.line(img, (ax, ay), (bx, by), NEAR_WHITE,
+            cv2.line(img, (ax, ay), (bx, by), hover_colour,
                      thickness + 7, cv2.LINE_AA)
         cv2.line(img, (ax, ay), (bx, by), glow, thickness + 6, cv2.LINE_AA)
         cv2.line(img, (ax, ay), (bx, by), colour, thickness, cv2.LINE_AA)
@@ -348,14 +351,14 @@ def draw_stringball(img, game, preview, W: int, H: int,
             cv2.circle(img, (px, py), 2, NEAR_WHITE, -1, cv2.LINE_AA)
         if string.uid == hover_uid:
             mx, my = string.midpoint
-            cv2.circle(img, (int(mx), int(my)), 9, NEAR_WHITE, 1, cv2.LINE_AA)
+            cv2.circle(img, (int(mx), int(my)), 9, hover_colour, 1, cv2.LINE_AA)
 
     if erase_point is not None:
         ex, ey = int(erase_point[0]), int(erase_point[1])
         radius = max(10, int(erase_radius))
-        cv2.circle(img, (ex, ey), radius, NEAR_WHITE, 1, cv2.LINE_AA)
-        cv2.line(img, (ex - 5, ey), (ex + 5, ey), NEAR_WHITE, 1, cv2.LINE_AA)
-        cv2.line(img, (ex, ey - 5), (ex, ey + 5), NEAR_WHITE, 1, cv2.LINE_AA)
+        cv2.circle(img, (ex, ey), radius, hover_colour, 1, cv2.LINE_AA)
+        cv2.line(img, (ex - 5, ey), (ex + 5, ey), hover_colour, 1, cv2.LINE_AA)
+        cv2.line(img, (ex, ey - 5), (ex, ey + 5), hover_colour, 1, cv2.LINE_AA)
 
     if preview is not None:
         (ax, ay), (bx, by) = preview

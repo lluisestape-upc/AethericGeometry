@@ -59,7 +59,8 @@ from aetheric.config import (
     STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_SPAWN_X,
     STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_PLUCK_DECAY,
     STRINGBALL_MAX_VOICES, STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN,
-    STRINGBALL_ERASE_RADIUS, STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
+    STRINGBALL_ERASE_CLOSE, STRINGBALL_ERASE_OPEN, STRINGBALL_ERASE_RADIUS,
+    STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
     KNOB_TURNS_FULL_RANGE, KNOB_DEAD_ZONE, KNOB_PINCH_CLOSE, KNOB_PINCH_OPEN,
     KNOB_EXTENDED_ABOVE, KNOB_FOLDED_BELOW, KNOB_REQUIRE_EXTENDED,
     VOICE_ENABLED, VOICE_MODELS, VOICE_DEVICE, VOICE_SAMPLE_RATE,
@@ -231,7 +232,7 @@ def main():
         min_length=STRINGBALL_MIN_LENGTH,
     )
     string_eraser = StringEraser(
-        close_below=STRINGBALL_DRAW_CLOSE, open_above=STRINGBALL_DRAW_OPEN,
+        close_below=STRINGBALL_ERASE_CLOSE, open_above=STRINGBALL_ERASE_OPEN,
     )
     last_frame_t = time.time()
 
@@ -329,9 +330,9 @@ def main():
             if string_mode:
                 synth.set_params(False, [], waveform)
 
-                # Right hand draws; when both are visible the left hand is the
-                # eraser.  With only one hand, that hand draws and `X` deletes.
-                draw_hand = rh or lh
+                # Right hand draws; left hand erases.  The roles are fixed so
+                # losing one hand never silently turns the other into a pen.
+                draw_hand = rh
                 if draw_hand is not None:
                     tip = lm_px(draw_hand, INDEX, W, H)
                     pinch = measure_hand(_landmark_map(draw_hand, W, H))["pinch"]
@@ -342,15 +343,19 @@ def main():
                 if committed is not None:
                     string_game.add_string(committed[0], committed[1], W, H)
 
-                erase_hand = lh if rh is not None else None
+                erase_hand = lh
                 if erase_hand is not None:
-                    erase_tip = lm_px(erase_hand, INDEX, W, H)
+                    # The pinch point is the midpoint of thumb and index: the
+                    # index tip itself moves as the fingers close.
+                    erase_tip = mid(lm_px(erase_hand, THUMB, W, H),
+                                    lm_px(erase_hand, INDEX, W, H))
                     erase_pinch = measure_hand(
                         _landmark_map(erase_hand, W, H))["pinch"]
                     string_erase_point = erase_tip
                     string_hover = string_game.nearest(
                         erase_tip[0], erase_tip[1], STRINGBALL_ERASE_RADIUS)
                     if string_eraser.update(erase_pinch):
+                        # Release edge: delete the line that was highlighted.
                         removed = string_game.remove_nearest(
                             erase_tip[0], erase_tip[1], STRINGBALL_ERASE_RADIUS)
                         if removed is not None:
@@ -538,6 +543,7 @@ def main():
                     hover_uid=(string_hover.uid if string_hover else None),
                     erase_point=string_erase_point,
                     erase_radius=STRINGBALL_ERASE_RADIUS,
+                    erasing=string_eraser.pinching,
                 )
             else:
                 if state == "IDLE":
@@ -606,7 +612,8 @@ def main():
                 if string_mode:
                     string_game.reset(W, H)
                     synth.set_params(False, [], waveform)
-                    log.info("STRING BALL ON — pinch right hand, drag, release")
+                    log.info("STRING BALL ON — right draws; left: hover, "
+                             "pinch, release to erase; X deletes nearest")
                 else:
                     string_game.clear_strings()
                     synth.set_params(False, [], waveform)

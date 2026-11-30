@@ -361,15 +361,17 @@ class StringDrawer:
 
 
 class StringEraser:
-    """Left-hand pinch that deletes the string under the fingertip.
+    """Left-hand pinch that deletes the string under the pinch point.
 
-    It reports only the rising edge of a pinch, so holding the hand closed
-    cannot keep deleting strings as the fingertip moves.  The target line is
-    highlighted by the renderer before the pinch, which is what makes the
-    destructive action predictable.
+    Deletion happens on **release**, not on pinch-down.  That matches the
+    drawing gesture (pinch, drag, release) and gives the player a chance to
+    see the highlighted target while the hand is closed.  Moving away before
+    releasing cancels the deletion because the caller checks the release point.
+
+    Holding the pinch closed never repeats: only the falling edge reports.
     """
 
-    def __init__(self, close_below: float = 0.55, open_above: float = 0.85):
+    def __init__(self, close_below: float = 0.70, open_above: float = 1.00):
         if open_above <= close_below:
             raise ValueError("open_above must exceed close_below")
         self._close = float(close_below)
@@ -384,13 +386,15 @@ class StringEraser:
         self._pinching = False
 
     def update(self, pinch: float | None) -> bool:
-        """Return True exactly on the frame a pinch starts."""
+        """Return True on the frame the pinch is released."""
         if pinch is None:
             self.reset()
             return False
-        if not self._pinching and float(pinch) < self._close:
-            self._pinching = True
-            return True
-        if self._pinching and float(pinch) > self._open:
+        if not self._pinching:
+            if float(pinch) < self._close:
+                self._pinching = True
+            return False
+        if float(pinch) > self._open:
             self._pinching = False
+            return True
         return False
