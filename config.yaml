@@ -58,14 +58,14 @@ audio:
 # contact plays that string's note.
 stringball:
   gravity:        900.0      # base acceleration; speed keys scale this
-  restitution:    0.72
-  ball_radius:    12.0
+  restitution:    0.96
+  ball_radius:    6.0
   max_strings:    12
   min_length:     50.0       # shorter strokes are ignored
   root_note:      "A3"
-  scale:          pentatonic_major
-  lo_hz:          130.81     # note at the bottom of the frame
-  hi_hz:          1046.50    # note at the top
+  scale:          pentatonic_major  # chromatic | major | minor | pentatonic_major | pentatonic_minor
+  lo_hz:          65.41      # note at the bottom of the frame
+  hi_hz:          2093.00    # note at the top
   hit_cooldown:   0.08       # seconds before the same string can fire again
   min_impact:     80.0       # px/s; slower contacts bounce but do not sound
   pluck_min_speed: 100.0     # px/s fingertip speed needed to pluck by hand
@@ -74,11 +74,14 @@ stringball:
   spawn_x:        0.50       # initial drop point, fraction of frame size
   spawn_y:        0.08
   spawn_jitter:   0.0        # 0 = drop exactly on the marker
-  spawn_interval: 2.0        # seconds between new balls
+  spawn_interval: 1.99        # seconds between new balls
   max_balls:      5
   fall_speed:     0.75       # multiplier; [ and ] adjust it at runtime
   spawn_grab_radius: 60.0    # pinch within this of the crosshair to drag it
-  pluck_decay:    0.9        # seconds to ~37 % amplitude
+  pluck_decay:    1.4       # seconds to ~37 % amplitude
+  pluck_brightness: 0.65     # 0 = soft/dark strike, 1 = hard, clicky mallet
+  pluck_model:    karplus_strong  # xylophone | marimba | vibraphone | kalimba |
+                                  # steel_drum | glockenspiel | karplus_strong
   max_voices:     8          # polyphonic pluck voices
   draw_close:     0.55       # pinch / palm width that starts a stroke
   draw_open:      0.85       # ...and that commits it

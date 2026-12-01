@@ -115,10 +115,12 @@ class SynthEngine:
     """Additive engine driven from the gesture thread, rendered on the audio thread."""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE,
-                 block_size: int = BLOCK_SIZE, pluck_voices: int = 8):
+                 block_size: int = BLOCK_SIZE, pluck_voices: int = 8,
+                 pluck_model: str = "karplus_strong"):
         self.sample_rate = int(sample_rate)
         self.block_size = int(block_size)
-        self._plucks = PluckBank(self.sample_rate, pluck_voices)
+        self._plucks = PluckBank(self.sample_rate, pluck_voices,
+                                 model=pluck_model)
 
         self._lock = threading.Lock()
         self._rec_lock = threading.Lock()
@@ -323,6 +325,13 @@ class SynthEngine:
     @property
     def active_plucks(self) -> int:
         return self._plucks.active_count
+
+    def set_pluck_model(self, model: str) -> None:
+        """Swap the game's instrument. Safe while notes are ringing."""
+        with self._lock:
+            voices = self._plucks.max_voices
+            self._plucks.clear()
+            self._plucks = PluckBank(self.sample_rate, voices, model=model)
 
     # ── Recording ─────────────────────────────────────────────────────────────
     def start_recording(self) -> None:

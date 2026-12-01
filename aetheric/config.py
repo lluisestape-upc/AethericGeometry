@@ -51,7 +51,8 @@ _DEFAULTS: dict = {
         "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 0.0,
         "spawn_interval": 2.0, "max_balls": 5, "fall_speed": 0.75,
         "spawn_grab_radius": 60.0,
-        "pluck_decay": 0.9, "max_voices": 8,
+        "pluck_decay": 0.9, "pluck_brightness": 0.65,
+        "pluck_model": "xylophone", "max_voices": 8,
         "draw_close": 0.55, "draw_open": 0.85,
         "erase_close": 0.70, "erase_open": 1.00, "erase_radius": 64.0,
         "substep": 0.0041666667, "max_substeps": 12,
@@ -218,6 +219,8 @@ STRINGBALL_MAX_BALLS    = int(_cfg["stringball"]["max_balls"])
 STRINGBALL_FALL_SPEED   = float(_cfg["stringball"]["fall_speed"])
 STRINGBALL_SPAWN_GRAB_RADIUS = float(_cfg["stringball"]["spawn_grab_radius"])
 STRINGBALL_PLUCK_DECAY  = float(_cfg["stringball"]["pluck_decay"])
+STRINGBALL_PLUCK_BRIGHTNESS = float(_cfg["stringball"]["pluck_brightness"])
+STRINGBALL_PLUCK_MODEL = str(_cfg["stringball"]["pluck_model"])
 STRINGBALL_MAX_VOICES   = int(_cfg["stringball"]["max_voices"])
 STRINGBALL_DRAW_CLOSE   = float(_cfg["stringball"]["draw_close"])
 STRINGBALL_DRAW_OPEN    = float(_cfg["stringball"]["draw_open"])

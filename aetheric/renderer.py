@@ -53,13 +53,13 @@ _HINTS = {
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
     "STRINGPLAY": ("Right pinch draws  ·  left erases  ·  open hand plucks", ""),
-    "STRINGBALL": ("Right draws  ·  left erases  ·  pinch crosshair = drop", ""),
+    "STRINGBALL": ("Both hands draw  ·  X deletes  ·  pinch crosshair = drop", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
 _KEYBINDS = (("H", "hold"), ("G", "release"), ("Tab", "next"),
              ("1-7", "effect"), ("Z X C V", "wave"), ("S", "strings"),
-             ("B", "ball"), ("R", "rec"), ("Q", "quit"))
+             ("B", "ball"), ("N", "sound"), ("R", "rec"), ("Q", "quit"))
 
 #: BGR colours by pitch class, C through B.  Strings carry only the class;
 #: the palette lives here with the other rendering decisions.
@@ -69,6 +69,13 @@ _PITCH_COLOURS = (
     (255, 128, 206), (40, 40, 220), (128, 222, 74), (220, 205, 56),
 )
 _ACCENT_BGR = (59, 140, 255)
+
+#: Short labels for the game's instrument, so the score footer stays compact.
+_VOICE_SHORT = {
+    "xylophone": "XYLO", "marimba": "MARIMBA", "vibraphone": "VIBRA",
+    "kalimba": "KALIMBA", "steel_drum": "STEEL", "glockenspiel": "GLOCK",
+    "karplus_strong": "GUITAR",
+}
 
 # Panel geometry from the design: 320 wide, inset 20 from the top and right,
 # stopping 56 above the video area's bottom edge.
@@ -329,12 +336,14 @@ _ball_hud_cache = ui.TileCache()
 def draw_stringball(img, game, preview, W: int, H: int,
                     hover_uid=None, erase_point=None, erase_radius: float = 0.0,
                     erasing: bool = False, spawn_dragging: bool = False,
-                    grabbed_endpoints=None):
+                    grabbed_endpoints=None, pluck_model: str = ""):
     """Strings, balls, sparks and the score panel, shared by S and B.
 
-    ``hover_uid`` is the string the left hand would delete right now; it gets
-    a white outline while hovering and a red one while the pinch is held, so
-    deleting is not a blind action.
+    ``preview`` may be one in-progress stroke ``((ax, ay), (bx, by))`` or a
+    list of them (B lets both hands draw at once). ``hover_uid`` is the string
+    the erasing hand would delete right now; it gets a white outline while
+    hovering and a red one while the pinch is held, so deleting is not a blind
+    action.
     """
     grabbed_endpoints = grabbed_endpoints or set()
     # ── strings ─────────────────────────────────────────────────────────────
@@ -389,8 +398,14 @@ def draw_stringball(img, game, preview, W: int, H: int,
         cv2.line(img, (ex - 5, ey), (ex + 5, ey), hover_colour, 1, cv2.LINE_AA)
         cv2.line(img, (ex, ey - 5), (ex, ey + 5), hover_colour, 1, cv2.LINE_AA)
 
-    if preview is not None:
-        (ax, ay), (bx, by) = preview
+    if preview is None or not preview:
+        previews = ()
+    elif not isinstance(preview[0][0], (tuple, list)):
+        previews = (preview,)                 # one stroke, not a list of them
+    else:
+        previews = tuple(preview)
+    for stroke in previews:
+        (ax, ay), (bx, by) = stroke
         cv2.line(img, (int(ax), int(ay)), (int(bx), int(by)),
                  _ACCENT_BGR, 2, cv2.LINE_AA)
         cv2.circle(img, (int(ax), int(ay)), 5, _ACCENT_BGR, 1, cv2.LINE_AA)
@@ -451,7 +466,7 @@ def draw_stringball(img, game, preview, W: int, H: int,
     pw, ph = m.px(220), m.px(100)
     speed_key = round(game.fall_speed, 1)
     key = (H, game.score, game.combo, game.best_combo, len(game.strings),
-           speed_key, len(game.balls), game.balls_enabled)
+           speed_key, len(game.balls), game.balls_enabled, pluck_model)
     cached = _ball_hud_cache.get(key)
     if cached is None:
         o = ui.Overlay(pw, ph)
@@ -474,9 +489,11 @@ def draw_stringball(img, game, preview, W: int, H: int,
                size=m.px(10), kind="label", fill=ui.MUTED, anchor="rm",
                tracking=m.px(0.6))
         if game.balls_enabled:
-            footer = f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS"
+            detail = f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS"
         else:
-            footer = f"FREE PLAY  ·  {len(game.strings)} STRINGS"
+            detail = "FREE PLAY"
+        voice = _VOICE_SHORT.get(pluck_model, (pluck_model or "")[:7].upper())
+        footer = f"{voice}  ·  {detail}" if voice else detail
         o.text(m.px(16), m.px(78), footer,
                size=m.px(9), kind="label", fill=ui.FAINT,
                alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.8))

@@ -255,6 +255,24 @@ class TestPluckLayer:
         eng.clear_plucks()
         assert eng.active_plucks == 0
 
+    def test_xylophone_model_is_audible(self):
+        from aetheric.synth import SynthEngine
+        eng = SynthEngine(pluck_voices=4, pluck_model="xylophone")
+        eng.pluck(220.0, 1.0, decay_s=0.5)
+        out = np.zeros((512, 1), dtype=np.float32)
+        eng._callback(out, 512, None, None)
+        assert np.max(np.abs(out)) > 0.0
+        assert np.isfinite(out).all()
+
+    def test_switching_pluck_model_keeps_playing(self):
+        eng = self._engine()
+        eng.set_pluck_model("glockenspiel")
+        eng.pluck(220.0, 1.0, decay_s=0.5)
+        out = np.zeros((512, 1), dtype=np.float32)
+        eng._callback(out, 512, None, None)
+        assert np.max(np.abs(out)) > 0.0
+        assert eng.active_plucks == 1
+
 
 # ── Hold ──────────────────────────────────────────────────────────────────────
 class TestHold:
