@@ -38,17 +38,36 @@ from aetheric.renderer import (
     draw_skeleton, draw_hilo, draw_polygon,
     draw_note_label, draw_status_bar, draw_hints, draw_fps,
     draw_cooldown_border, draw_pinch_guides, draw_recording_indicator,
-    draw_hold_panel, draw_voice_badge, STATE_COLOR, NEAR_WHITE,
+    draw_hold_panel, draw_voice_badge, draw_stringball,
+    STATE_COLOR, NEAR_WHITE,
 )
 from aetheric.audio_map import compute_poly_sound
+from aetheric.stringball import (
+    BallGameConfig, StringBallGame, StringDrawer, StringEraser, SpawnDragger,
+    EndpointGrabber,
+)
 from aetheric.synth import (
     SynthEngine, EFFECT_ORDER, quantize_pentatonic, pitch_from_norm, freq_to_note,
 )
+from aetheric.pluck import PLUCK_MODELS
 import aetheric.knob as knobmod
 from aetheric.knob import EffectKnobController, KnobPoseDetector, measure_hand
 from aetheric.voice import VoiceListener
 from aetheric.midiout import MidiController
 from aetheric.config import (
+    STRINGBALL_GRAVITY, STRINGBALL_RESTITUTION, STRINGBALL_BALL_RADIUS,
+    STRINGBALL_MAX_STRINGS, STRINGBALL_MIN_LENGTH, STRINGBALL_ROOT_NOTE,
+    STRINGBALL_SCALE, STRINGBALL_LO_HZ, STRINGBALL_HI_HZ,
+    STRINGBALL_HIT_COOLDOWN, STRINGBALL_MIN_IMPACT, STRINGBALL_PLUCK_MIN_SPEED,
+    STRINGBALL_PLUCK_RADIUS, STRINGBALL_ENDPOINT_GRAB_RADIUS,
+    STRINGBALL_SPAWN_X,
+    STRINGBALL_SPAWN_Y, STRINGBALL_SPAWN_JITTER, STRINGBALL_SPAWN_INTERVAL,
+    STRINGBALL_MAX_BALLS, STRINGBALL_FALL_SPEED, STRINGBALL_SPAWN_GRAB_RADIUS,
+    STRINGBALL_PLUCK_DECAY, STRINGBALL_PLUCK_BRIGHTNESS,
+    STRINGBALL_PLUCK_MODEL,
+    STRINGBALL_MAX_VOICES, STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN,
+    STRINGBALL_ERASE_CLOSE, STRINGBALL_ERASE_OPEN, STRINGBALL_ERASE_RADIUS,
+    STRINGBALL_SUBSTEP, STRINGBALL_MAX_SUBSTEPS,
     KNOB_TURNS_FULL_RANGE, KNOB_DEAD_ZONE, KNOB_PINCH_CLOSE, KNOB_PINCH_OPEN,
     KNOB_EXTENDED_ABOVE, KNOB_FOLDED_BELOW, KNOB_REQUIRE_EXTENDED,
     VOICE_ENABLED, VOICE_MODELS, VOICE_DEVICE, VOICE_SAMPLE_RATE,
@@ -158,12 +177,17 @@ def main():
     log.info("Starting Aetheric Geometry")
     hands_model = _init_mediapipe()
     cam         = _init_camera(CAMERA_INDEX)
-    synth       = SynthEngine()
+    pluck_model = (STRINGBALL_PLUCK_MODEL
+                   if STRINGBALL_PLUCK_MODEL in PLUCK_MODELS else "xylophone")
+    synth       = SynthEngine(pluck_voices=STRINGBALL_MAX_VOICES,
+                              pluck_model=pluck_model)
     if not synth.start():
         log.warning("Audio unavailable — running visual-only.")
 
     # ── Application state ─────────────────────────────────────────────────────
     state        = "IDLE"
+    string_mode  = False
+    ball_enabled = False
     waveform     = "SIN"
     active_l     = [INDEX]
     active_r     = [INDEX]
@@ -172,6 +196,7 @@ def main():
     missing      = 0
     current_note = ""
     current_fx: dict = {}
+    string_last_note = ""
 
     # FPS counter
     fps_count   = 0
@@ -201,6 +226,78 @@ def main():
     knob_angle = None
     knob_gripping = False
 
+    # ── String-ball game (B) ─────────────────────────────────────────────────
+    string_game = StringBallGame(BallGameConfig(
+        gravity=STRINGBALL_GRAVITY, restitution=STRINGBALL_RESTITUTION,
+        ball_radius=STRINGBALL_BALL_RADIUS, max_strings=STRINGBALL_MAX_STRINGS,
+        min_length=STRINGBALL_MIN_LENGTH, root_note=STRINGBALL_ROOT_NOTE,
+        scale=STRINGBALL_SCALE, lo_hz=STRINGBALL_LO_HZ, hi_hz=STRINGBALL_HI_HZ,
+        hit_cooldown=STRINGBALL_HIT_COOLDOWN,
+        min_impact=STRINGBALL_MIN_IMPACT,
+        pluck_min_speed=STRINGBALL_PLUCK_MIN_SPEED,
+        pluck_radius=STRINGBALL_PLUCK_RADIUS,
+        spawn_x=STRINGBALL_SPAWN_X,
+        spawn_y=STRINGBALL_SPAWN_Y, spawn_jitter=STRINGBALL_SPAWN_JITTER,
+        spawn_interval=STRINGBALL_SPAWN_INTERVAL,
+        max_balls=STRINGBALL_MAX_BALLS, fall_speed=STRINGBALL_FALL_SPEED,
+        spawn_grab_radius=STRINGBALL_SPAWN_GRAB_RADIUS,
+        pluck_decay=STRINGBALL_PLUCK_DECAY, substep=STRINGBALL_SUBSTEP,
+        max_substeps=STRINGBALL_MAX_SUBSTEPS,
+    ))
+    # One drawer per hand: in B both hands draw (and can draw at once), while
+    # S keeps using the right hand for drawing and the left for erasing.
+    string_drawers = {
+        tag: StringDrawer(
+            close_below=STRINGBALL_DRAW_CLOSE,
+            open_above=STRINGBALL_DRAW_OPEN,
+            min_length=STRINGBALL_MIN_LENGTH,
+        )
+        for tag in ("R", "L")
+    }
+    string_eraser = StringEraser(
+        close_below=STRINGBALL_ERASE_CLOSE, open_above=STRINGBALL_ERASE_OPEN,
+    )
+    string_dragger = SpawnDragger(
+        grab_radius=STRINGBALL_SPAWN_GRAB_RADIUS,
+        close_below=STRINGBALL_ERASE_CLOSE, open_above=STRINGBALL_ERASE_OPEN,
+    )
+    endpoint_grabbers = {
+        "R": EndpointGrabber(STRINGBALL_ENDPOINT_GRAB_RADIUS,
+                             STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN),
+        "L": EndpointGrabber(STRINGBALL_ENDPOINT_GRAB_RADIUS,
+                             STRINGBALL_DRAW_CLOSE, STRINGBALL_DRAW_OPEN),
+    }
+    prev_tips = {"R": None, "L": None}
+    last_frame_t = time.time()
+
+    def reset_string_session() -> None:
+        """Common state reset when entering/switching/leaving S or B."""
+        nonlocal state, prev_dpinch, pending, missing, active_l, active_r
+        nonlocal current_note, current_fx, string_last_note, last_frame_t
+        state        = "IDLE"
+        prev_dpinch  = False
+        pending      = None
+        missing      = 0
+        active_l     = [INDEX]
+        active_r     = [INDEX]
+        current_note = ""
+        current_fx   = {}
+        string_last_note = ""
+        for drawer in string_drawers.values():
+            drawer.cancel()
+        string_eraser.reset()
+        string_dragger.reset()
+        for grabber in endpoint_grabbers.values():
+            grabber.reset()
+        for tag in prev_tips:
+            prev_tips[tag] = None
+        synth.release_hold()
+        synth.clear_plucks()
+        for det in knob_dets.values():
+            det.reset()
+        fx_ctl.release()
+        last_frame_t = time.time()
+
     listener = VoiceListener(VOICE_MODELS, VOICE_SAMPLE_RATE, VOICE_DEVICE,
                              VOICE_ENABLED, VOICE_MIN_CONF, VOICE_PHRASE_CONF,
                              VOICE_WAKE_CONF, VOICE_MIN_LEVEL,
@@ -222,7 +319,9 @@ def main():
             synth.set_waveform(waveform)
             log.info("Waveform -> %s", waveform)
         elif cmd == "hold":
-            if not synth.hold():
+            if string_mode:
+                log.info("Hold is unavailable in string-ball mode.")
+            elif not synth.hold():
                 log.info("Nothing sounding to hold.")
         elif cmd == "release":
             synth.release_hold()
@@ -249,8 +348,9 @@ def main():
     cv2.namedWindow("Aetheric Geometry", cv2.WINDOW_NORMAL)
     cv2.resizeWindow("Aetheric Geometry", DISPLAY_WIDTH, DISPLAY_HEIGHT)
     log.info("Keys: q=quit  f=fullscreen  m=mirror  r=record/stop  "
-             "h=hold  g=release  tab=next effect  1-6=pick effect  "
-             "z/x/c/v=sine/saw/square/triangle")
+             "h=hold  g=release  tab=next effect  1-7=pick effect  "
+             "z/x/c/v=sine/saw/square/triangle  s=string play  "
+             "b=string ball  x=delete nearest string (string modes)")
     log.info("Voice: %s", listener.status)
     log.info("MIDI:  %s", midi.status)
 
@@ -282,8 +382,179 @@ def main():
             for cmd in listener.poll():
                 apply_command(cmd)
 
+            frame_dt = max(0.0, min(0.1, now - last_frame_t))
+            last_frame_t = now
+
+            # ── Shared string board: S performance / B ball game ──────────────
+            string_events = []
+            string_hover = None
+            string_erase_point = None
+            grabbed = {}
+            hand_data = {}
+            pointer_tag = None
+            if string_mode:
+                synth.set_params(False, [], waveform)
+
+                # One measurement per hand, shared by grab / draw / pluck.
+                for tag, hand in (("R", rh), ("L", lh)):
+                    if hand is None:
+                        hand_data[tag] = None
+                        endpoint_grabbers[tag].reset()
+                        continue
+                    point = mid(lm_px(hand, THUMB, W, H),
+                                lm_px(hand, INDEX, W, H))
+                    tip = lm_px(hand, INDEX, W, H)
+                    pinch = measure_hand(_landmark_map(hand, W, H))["pinch"]
+                    hand_data[tag] = (point, tip, pinch)
+
+                # Pinching the crosshair drags the drop point (B only).
+                spawn_consumed = False
+                if ball_enabled:
+                    pointer = rh or lh
+                    if pointer is not None:
+                        pointer_tag = "R" if pointer is rh else "L"
+                        point, _, pinch = hand_data[pointer_tag]
+                        was_dragging = string_dragger.dragging
+                        dragging, new_spawn = string_dragger.update(
+                            point, pinch, string_game.spawn_point)
+                        if dragging:
+                            if not was_dragging:
+                                for drawer in string_drawers.values():
+                                    drawer.cancel()
+                                string_eraser.reset()
+                            if new_spawn is not None:
+                                string_game.set_spawn(
+                                    new_spawn[0], new_spawn[1], W, H)
+                            spawn_consumed = True
+                        elif was_dragging:
+                            # Release frame: do not also start drawing/erasing.
+                            spawn_consumed = True
+                    else:
+                        string_dragger.reset()
+                else:
+                    string_dragger.reset()
+
+                # Each hand may hold one endpoint, so both ends can stretch.
+                for tag in ("R", "L"):
+                    data = hand_data[tag]
+                    grabber = endpoint_grabbers[tag]
+                    if data is None:
+                        grabber.reset()
+                        continue
+                    point, _, pinch = data
+                    allow = not (spawn_consumed and pointer_tag == tag)
+                    if string_drawers[tag].drawing:
+                        allow = False
+                    if (not ball_enabled and tag == "L"
+                            and string_eraser.pinching):
+                        allow = False
+                    grab = grabber.update(point, pinch, string_game,
+                                          allow_grab=allow)
+                    if grab is not None:
+                        string_game.move_endpoint(
+                            grab[0], grab[1], point[0], point[1], W, H)
+                        grabbed[tag] = grab
+
+                # Endpoint grabbing has already claimed any hand that started
+                # on an endpoint. In B both hands are drawing hands, each with
+                # its own stroke; deletion there is the X key. S keeps the
+                # right-draw / left-erase split.
+                draw_tags: list[str] = []
+                erase_tag = None
+                if not spawn_consumed:
+                    if ball_enabled:
+                        draw_tags = [tag for tag in ("R", "L")
+                                     if hand_data[tag] is not None
+                                     and tag not in grabbed]
+                    elif rh is not None and lh is not None:
+                        if "R" not in grabbed:
+                            draw_tags = ["R"]
+                        if ("L" not in grabbed
+                                and not string_drawers["L"].drawing):
+                            erase_tag = "L"
+                        elif "L" not in grabbed:
+                            # Finish a left-hand stroke that started before
+                            # the second hand appeared; do not switch roles
+                            # in the middle of it.
+                            draw_tags.append("L")
+                    elif rh is not None or lh is not None:
+                        tag = "R" if rh is not None else "L"
+                        if tag not in grabbed:
+                            drawer = string_drawers[tag]
+                            probe_pinch = hand_data[tag][2]
+                            probe_point = hand_data[tag][0]
+                            probe_hover = string_game.nearest(
+                                probe_point[0], probe_point[1],
+                                STRINGBALL_ERASE_RADIUS)
+                            if drawer.drawing:
+                                draw_tags = [tag]
+                            elif string_eraser.pinching:
+                                erase_tag = tag
+                            elif (probe_hover is not None
+                                  and probe_pinch < STRINGBALL_ERASE_CLOSE):
+                                erase_tag = tag
+                            else:
+                                draw_tags = [tag]
+
+                # Advance every drawer, including idle ones: a hand that left
+                # gets None so its stroke commits after the grace frames.
+                for tag in ("R", "L"):
+                    drawer = string_drawers[tag]
+                    if tag in draw_tags:
+                        _, tip, pinch = hand_data[tag]
+                        committed = drawer.update(tip, pinch)
+                        if committed is not None:
+                            string_game.add_string(
+                                committed[0], committed[1], W, H)
+                    else:
+                        drawer.update(None, None)
+
+                if erase_tag is not None:
+                    erase_point, _, erase_pinch = hand_data[erase_tag]
+                    string_erase_point = erase_point
+                    string_hover = string_game.nearest(
+                        erase_point[0], erase_point[1],
+                        STRINGBALL_ERASE_RADIUS)
+                    if string_eraser.update(erase_pinch):
+                        removed = string_game.remove_nearest(
+                            erase_point[0], erase_point[1],
+                            STRINGBALL_ERASE_RADIUS)
+                        if removed is not None:
+                            log.info("Removed string %s", removed.note)
+                        string_hover = None
+                else:
+                    string_eraser.reset()
+
+                string_events = string_game.update(frame_dt, W, H)
+
+                # Hand plucks: an open fingertip crossing a string.
+                hand_events = []
+                for tag, data in hand_data.items():
+                    if data is None:
+                        prev_tips[tag] = None
+                        continue
+                    _, tip, pinch = data
+                    prev = prev_tips[tag]
+                    busy = (tag in grabbed
+                            or string_drawers[tag].drawing
+                            or (not ball_enabled and tag == "L"
+                                and string_eraser.pinching)
+                            or (spawn_consumed and pointer_tag == tag))
+                    if not busy and prev is not None:
+                        speed = dist(prev, tip) / max(frame_dt, 1e-3)
+                        if speed >= STRINGBALL_PLUCK_MIN_SPEED:
+                            hand_events.extend(
+                                string_game.pluck_path(prev, tip, speed))
+                    prev_tips[tag] = tip
+
+                string_events.extend(hand_events)
+                for event in string_events:
+                    synth.pluck(event.freq, event.velocity,
+                                STRINGBALL_PLUCK_DECAY,
+                                brightness=STRINGBALL_PLUCK_BRIGHTNESS)
+
             # ── Held sound: hands drive the effect knob, not the note ─────────
-            held = synth.is_held
+            held = synth.is_held and not string_mode
             knob_gripping = False
             knob_angle = None
             if held:
@@ -304,7 +575,7 @@ def main():
             # ── Two-hand gesture + state machine ──────────────────────────────
             poly_pts: list = []
 
-            if lh and rh:
+            if not string_mode and lh and rh:
                 missing = 0
 
                 pl = lm_px(lh, THUMB, W, H);  il = lm_px(lh, INDEX, W, H)
@@ -366,7 +637,7 @@ def main():
                 if state == "POLIGONO":
                     poly_pts = build_polygon_points(lh, rh, active_l, active_r, W, H)
 
-            elif state != "IDLE":
+            elif not string_mode and state != "IDLE":
                 missing += 1
                 if missing > COOLDOWN_FRAMES:
                     log.debug("Hands lost — reset to IDLE")
@@ -380,7 +651,18 @@ def main():
             note_pos = None
             current_freq = None
 
-            if held:
+            if string_mode:
+                if string_events:
+                    event = string_events[-1]
+                    string_last_note = event.note
+                    current_note = event.note
+                    current_freq = event.freq
+                    note_pos     = event.point
+                else:
+                    current_note = string_last_note
+                current_fx = {}
+
+            elif held:
                 # The note is frozen and the hands are on the knob, so the
                 # gesture-to-pitch path is deliberately dormant.
                 pass
@@ -423,7 +705,11 @@ def main():
             # actually changed, so a still hand produces no traffic.
             if midi.available:
                 midi.send_effects(synth.snapshot_effects())
-                if held:
+                if string_mode:
+                    # Plucks are polyphonic; the monophonic MIDI mirror would
+                    # only capture the last note, so leave it silent for now.
+                    midi.send_pitch(None)
+                elif held:
                     pass                      # frozen note keeps sounding
                 elif state == "IDLE":
                     midi.send_pitch(None)
@@ -432,27 +718,46 @@ def main():
 
             # ── Render ────────────────────────────────────────────────────────
             draw_skeleton(frame, results)
-            col = STATE_COLOR.get(state, NEAR_WHITE)
+            if string_mode:
+                display_state = "STRINGBALL" if ball_enabled else "STRINGPLAY"
+            else:
+                display_state = state
+            col = STATE_COLOR.get(display_state, NEAR_WHITE)
 
-            if state == "IDLE":
-                h = lh or rh
-                if h:
-                    draw_pinch_guides(frame, h, W, H)
+            if string_mode:
+                previews = [drawer.preview
+                            for drawer in string_drawers.values()
+                            if drawer.preview is not None]
+                draw_stringball(
+                    frame, string_game, previews, W, H,
+                    hover_uid=(string_hover.uid if string_hover else None),
+                    erase_point=string_erase_point,
+                    erase_radius=STRINGBALL_ERASE_RADIUS,
+                    erasing=string_eraser.pinching,
+                    spawn_dragging=string_dragger.dragging,
+                    grabbed_endpoints=set(grabbed.values()),
+                    pluck_model=pluck_model,
+                )
+            else:
+                if state == "IDLE":
+                    h = lh or rh
+                    if h:
+                        draw_pinch_guides(frame, h, W, H)
 
-            if state == "HILO" and lh and rh:
-                draw_hilo(frame, lh, rh, W, H, col)
-            elif state == "POLIGONO":
-                draw_polygon(frame, poly_pts, col)
+                if state == "HILO" and lh and rh:
+                    draw_hilo(frame, lh, rh, W, H, col)
+                elif state == "POLIGONO":
+                    draw_polygon(frame, poly_pts, col)
 
             if note_pos:
                 draw_note_label(frame, current_note, note_pos[0], note_pos[1], col)
 
-            if state != "IDLE" and missing > 0:
+            if not string_mode and state != "IDLE" and missing > 0:
                 draw_cooldown_border(frame, missing, W, H)
 
-            draw_status_bar(frame, state, waveform, len(poly_pts),
+            draw_status_bar(frame, display_state, waveform, len(poly_pts),
                             current_note, current_fx, W, H)
-            draw_hints(frame, state, recording)
+            draw_hints(frame, display_state, recording)
             draw_fps(frame, fps_display, W)
             if listener.available:
                 draw_voice_badge(frame, listener.wake_word, listener.awake, W, H)
@@ -478,6 +783,80 @@ def main():
             elif key == ord("m"):
                 mirrored = not mirrored
                 log.info("Mirror %s", "on" if mirrored else "off")
+            elif key == ord("n"):
+                index = (PLUCK_MODELS.index(pluck_model) + 1) % len(PLUCK_MODELS)
+                pluck_model = PLUCK_MODELS[index]
+                synth.set_pluck_model(pluck_model)
+                log.info("Instrument → %s", pluck_model)
+            elif key == ord("s"):
+                if string_mode and not ball_enabled:
+                    string_mode = False
+                    ball_enabled = False
+                    string_game.clear_strings()
+                    string_game.balls.clear()
+                    string_game.sparks.clear()
+                    reset_string_session()
+                    synth.set_params(False, [], waveform)
+                    synth.send_midi_note(None)
+                    if midi.available:
+                        midi.send_pitch(None)
+                    log.info("STRING PLAY OFF")
+                else:
+                    string_mode = True
+                    ball_enabled = False
+                    string_game.enter_mode(False, W, H)
+                    reset_string_session()
+                    synth.set_params(False, [], waveform)
+                    log.info("STRING PLAY ON — right pinch draws; left "
+                             "erases; open hand plucks; pinch endpoint to stretch")
+            elif key == ord("b"):
+                if string_mode and ball_enabled:
+                    string_mode = False
+                    ball_enabled = False
+                    string_game.clear_strings()
+                    string_game.balls.clear()
+                    string_game.sparks.clear()
+                    reset_string_session()
+                    synth.set_params(False, [], waveform)
+                    synth.send_midi_note(None)
+                    if midi.available:
+                        midi.send_pitch(None)
+                    log.info("STRING BALL OFF")
+                else:
+                    string_mode = True
+                    ball_enabled = True
+                    string_game.enter_mode(True, W, H)
+                    reset_string_session()
+                    synth.set_params(False, [], waveform)
+                    log.info("STRING BALL ON — both hands draw; X deletes; "
+                             "pinch crosshair to move drop; [ ] speed")
+            elif key == ord("x") and string_mode:
+                tips = [lm_px(hand, INDEX, W, H)
+                        for hand in (rh, lh) if hand is not None]
+                best = None
+                for tip in tips:
+                    string = string_game.nearest(
+                        tip[0], tip[1], STRINGBALL_ERASE_RADIUS)
+                    if string is None:
+                        continue
+                    distance = string.closest(tip[0], tip[1])[2]
+                    if best is None or distance < best[0]:
+                        best = (distance, tip)
+                if not tips:
+                    log.info("Point at a string to delete it.")
+                elif best is None:
+                    log.info("No string within reach.")
+                else:
+                    removed = string_game.remove_nearest(
+                        best[1][0], best[1][1], STRINGBALL_ERASE_RADIUS)
+                    if removed is not None:
+                        log.info("Removed string %s", removed.note)
+            elif key == ord("[") and string_mode and ball_enabled:
+                speed = string_game.adjust_speed(-0.1)
+                log.info("Fall speed %.2fx", speed)
+            elif key == ord("]") and string_mode and ball_enabled:
+                speed = string_game.adjust_speed(0.1)
+                log.info("Fall speed %.2fx", speed)
             elif key == ord("r"):
                 if not recording:
                     synth.start_recording()

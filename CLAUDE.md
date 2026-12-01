@@ -41,6 +41,8 @@ config.yaml      — user-editable thresholds, timings, colors, audio params
 pyproject.toml   — package metadata + pytest config (pythonpath = ".")
 aetheric/        — engine package (importable as `aetheric.*`)
   gestures.py    — geometry helpers, gesture detectors, hand assignment
+  stringball.py  — hand-drawn strings, ball physics, score and note events
+  pluck.py       — xylophone / Karplus-Strong note voices for the ball game
   knob.py        — rotary hand knob: grip detection, accumulating rotation
   voice.py       — offline (Vosk) voice commands on a background thread
   vocabulary.py  — bilingual command → keyword tables
@@ -52,7 +54,7 @@ aetheric/        — engine package (importable as `aetheric.*`)
   synth.py       — SynthEngine: oscillator bank, filter, reverb, hold, recording, MIDI
   midiout.py     — optional MIDI output controller
   config.py      — loads config.yaml, exposes flat constants with safe fallbacks
-tests/           — pytest suite (gestures, audio_map, synth, dsp, tuning, knob, voice)
+tests/           — pytest suite (gestures, stringball, pluck, audio_map, synth, dsp, tuning, knob, voice)
 analysis/        — measure_dsp.py: reproduces every number quoted below
 packaging/       — PyInstaller spec + build.bat / build.sh
 docs/            — LaTeX technical report (PDF + source)
@@ -88,6 +90,28 @@ Webcam frame → flip → MediaPipe RGB → assign_hands()
 | `IDLE` | startup / hand lost > `COOLDOWN_FRAMES` | double pinch (rise edge) |
 | `HILO` | double pinch from IDLE | kiss → POLIGONO; pyramid → POLIGONO; double-tap → IDLE |
 | `POLIGONO` | kiss or pyramid from HILO | kiss → HILO |
+
+`STRINGS` (`s`) and `BALL` (`b`) are orthogonal modes, not gesture states, and
+each has an independent string board; switching modes clears the old board
+rather than carrying strings across. Both pluck and stretch: an open fingertip
+crossing or brushing a string plucks it (note + sparks + line flare), and
+pinching an endpoint drags it, so two hands can stretch both ends. Pitch is
+re-derived whenever an endpoint moves, from midpoint height plus length
+(shorter and higher = higher), then scale-quantised.
+
+`S` uses two roles: the right hand pinch-drags to commit strings, the left
+erases. With one hand, pinching near a string erases and pinching empty space
+draws. The left pinch point is the thumb-index midpoint; hovering within
+`erase_radius` highlights a string, pinching arms it (red), and **releasing**
+deletes it. Moving away before release cancels. `B` has no gesture erase: each
+hand owns its own drawer, so both can draw at once (or draw while the other
+stretches/plucks), and `x` deletes the string nearest either hand. `S` has no
+ball; `B` adds balls dropping from the crosshair every `spawn_interval` (up to
+`max_balls`). Ball strings and hand plucks share the same cooldown/voice path,
+and every ball contact recolours the ball to the hit string's pitch colour.
+Pinching within `spawn_grab_radius` of the crosshair drags the drop point;
+`[` / `]` adjust the fall-speed multiplier. While either mode is on, the
+gesture state machine and hold are bypassed.
 
 ## Gesture Definitions
 
@@ -131,6 +155,18 @@ tremolo → DC blocker → tanh limiter`.
 - **Hold:** freezes pitch/waveform/level so the hands are free for the knob;
   `set_params` is ignored while held, `set_effect` still applies
 - **Recording:** `r` key → WAV via stdlib `wave`, no extra dependency
+- **Pluck layer:** `SynthEngine` owns a `PluckBank` for the string-ball game.
+  `pluck_model` selects a preset from `pluck.MALLET_PRESETS` — xylophone,
+  marimba, vibraphone, kalimba, steel_drum, glockenspiel — each a
+  struck instrument defined by inharmonic mode ratios, per-mode decay, a strike
+  click, optional detune and vibrato. `karplus_strong` selects a
+  fractional-delay string instead: the excitation is comb-shaped by pick
+  position, a short pick click supplies the attack, a fixed 3-band body EQ adds
+  acoustic-guitar resonances, and the decay is doubled so the note has a tail.
+  Strike velocity raises brightness as well as level, and high notes decay
+  faster. Both models bypass the gesture amplitude
+  envelope but share drive, filter, reverb and the limiter;
+  `pluck_brightness` shapes the strike
 - **MIDI output:** optional via `mido`; set `midi_port` in `config.yaml`
 
 ### Fixed defects, all reproducible via `analysis/measure_dsp.py`
@@ -274,8 +310,13 @@ rotates the hand, which is exactly when a vertical test stops working.
 | `h` | Hold the current sound |
 | `g` | Release the hold |
 | Tab | Next effect |
-| `1`–`6` | Select effect directly |
+| `1`–`7` | Select effect directly |
 | `z` `x` `c` `v` | Sine / saw / square / triangle |
+| `s` | Toggle string performance mode |
+| `b` | Toggle string-ball game |
+| `n` (string modes) | Cycle the game instrument (xylophone → marimba → …) |
+| `x` (string modes) | Delete the string nearest either hand |
+| `[` / `]` (in ball) | Slower / faster ball fall |
 
 ## Configuration
 

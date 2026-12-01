@@ -30,6 +30,8 @@ comma drift at the cost of transposition purity.
 """
 from __future__ import annotations
 
+import math
+import re
 from fractions import Fraction
 
 import numpy as np
@@ -81,6 +83,19 @@ _C0 = 16.351597831287414  # C0 = 440 * 2**(-57/12)
 _PENTATONIC_STEPS = (0, 2, 4, 7, 9)
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
+#: Scale degrees in semitones, relative to the configured root.  The string
+#: ball game and the melody experiment share these, so a line drawn at a given
+#: height always lands on the same set of notes.
+SCALE_STEPS: dict[str, tuple[int, ...]] = {
+    "chromatic": tuple(range(12)),
+    "major": (0, 2, 4, 5, 7, 9, 11),
+    "minor": (0, 2, 3, 5, 7, 8, 10),
+    "pentatonic_major": (0, 2, 4, 7, 9),
+    "pentatonic_minor": (0, 3, 5, 7, 10),
+}
+
+_NOTE_RE = re.compile(r"^\s*([A-Ga-g])([#b♯♭]?)(-?\d+)\s*$")
+
 
 def interval_name(ratio: Fraction) -> str:
     """Human-readable label for a ratio, e.g. ``'3/2 perfect fifth'``."""
@@ -112,6 +127,52 @@ def chord_frequencies(root_hz: float, n_voices: int) -> list[float]:
     n = int(np.clip(n_voices, 1, 8))
     ratios = CHORD_RATIOS[n]
     return [float(root_hz) * (r.numerator / r.denominator) for r in ratios]
+
+
+def note_to_hz(name: str) -> float:
+    """Frequency of a note name such as ``A4``, ``C#3`` or ``Bb2``."""
+    match = _NOTE_RE.match(str(name))
+    if match is None:
+        raise ValueError(f"Not a note name: {name!r}")
+    letter, accidental, octave = match.groups()
+    pitch_class = _NOTE_NAMES.index(letter.upper())
+    if accidental in ("#", "♯"):
+        pitch_class += 1
+    elif accidental in ("b", "♭"):
+        pitch_class -= 1
+    pitch_class %= 12
+    midi = 12 * (int(octave) + 1) + pitch_class
+    return 440.0 * 2.0 ** ((midi - 69) / 12.0)
+
+
+def scale_steps(name: str) -> tuple[int, ...]:
+    """Semitone offsets for a named scale, raising on an unknown name."""
+    try:
+        return SCALE_STEPS[str(name).strip().lower()]
+    except KeyError as exc:
+        raise ValueError(
+            f"Unknown scale {name!r}; choose from {sorted(SCALE_STEPS)}"
+        ) from exc
+
+
+def nearest_scale_freq(freq: float, root_hz: float,
+                       steps: tuple[int, ...]) -> float:
+    """Nearest frequency on a scale, without any state or hysteresis.
+
+    Used when a string is created: its pitch is a property of where the line
+    was drawn, not of a continuously moving hand.
+    """
+    freq = max(float(freq), 1e-9)
+    best = float(root_hz)
+    best_distance = float("inf")
+    for octave in range(-6, 7):
+        for step in steps:
+            candidate = float(root_hz) * 2.0 ** ((step + 12 * octave) / 12.0)
+            distance = abs(1200.0 * math.log2(freq / candidate))
+            if distance < best_distance:
+                best = candidate
+                best_distance = distance
+    return best
 
 
 def pitch_from_norm(t: float, lo: float = _A2, hi: float = 880.0) -> float:

@@ -24,6 +24,7 @@ make six things shout equally and leave nothing to mark the one that matters.
 Layout constants come from ``ui.metrics(frame_height)`` so the HUD holds its
 proportions from a small window up to fullscreen.
 """
+import math
 import time
 
 import cv2
@@ -41,20 +42,40 @@ NEON_CYAN = (220, 205, 56)
 NEON_PINK = (255, 128, 206)
 WARM_RED = (96, 96, 255)
 
-STATE_COLOR = {"IDLE": TEXT_DIM, "HILO": NEON_GREEN, "POLIGONO": NEON_CYAN}
+STATE_COLOR = {"IDLE": TEXT_DIM, "HILO": NEON_GREEN, "POLIGONO": NEON_CYAN,
+               "STRINGBALL": NEON_PINK, "STRINGPLAY": NEON_GREEN}
 
-_STATE_LABEL = {"IDLE": "IDLE", "HILO": "THREAD", "POLIGONO": "POLYGON"}
+_STATE_LABEL = {"IDLE": "IDLE", "HILO": "THREAD", "POLIGONO": "POLYGON",
+                "STRINGBALL": "BALL", "STRINGPLAY": "STRINGS"}
 
 _HINTS = {
     "IDLE": ("Double pinch to start a thread", ""),
     "HILO": ("Kiss or pyramid for a polygon", "Double pinch to stop"),
     "POLIGONO": ("X pitch  ·  Y filter", "Pinch a finger to add a point"),
+    "STRINGPLAY": ("Right pinch draws  ·  left erases  ·  open hand plucks", ""),
+    "STRINGBALL": ("Both hands draw  ·  X deletes  ·  pinch crosshair = drop", ""),
 }
 
 #: Keybinds, as (key, action) so the key can be set brighter than its label.
 _KEYBINDS = (("H", "hold"), ("G", "release"), ("Tab", "next"),
-             ("1-6", "effect"), ("Z X C V", "wave"), ("R", "rec"),
-             ("Q", "quit"))
+             ("1-7", "effect"), ("Z X C V", "wave"), ("S", "strings"),
+             ("B", "ball"), ("N", "sound"), ("R", "rec"), ("Q", "quit"))
+
+#: BGR colours by pitch class, C through B.  Strings carry only the class;
+#: the palette lives here with the other rendering decisions.
+_PITCH_COLOURS = (
+    (92, 232, 74), (40, 210, 240), (230, 65, 215), (56, 205, 230),
+    (80, 150, 255), (215, 65, 230), (70, 230, 90), (240, 210, 40),
+    (255, 128, 206), (40, 40, 220), (128, 222, 74), (220, 205, 56),
+)
+_ACCENT_BGR = (59, 140, 255)
+
+#: Short labels for the game's instrument, so the score footer stays compact.
+_VOICE_SHORT = {
+    "xylophone": "XYLO", "marimba": "MARIMBA", "vibraphone": "VIBRA",
+    "kalimba": "KALIMBA", "steel_drum": "STEEL", "glockenspiel": "GLOCK",
+    "karplus_strong": "GUITAR",
+}
 
 # Panel geometry from the design: 320 wide, inset 20 from the top and right,
 # stopping 56 above the video area's bottom edge.
@@ -173,10 +194,11 @@ def draw_hints(img, state: str, recording: bool = False):
         # "GESTURE:" and "STOP:" label what each half is, so the line reads as
         # two named facts rather than one run-on sentence.
         left, right_hint = _HINTS.get(state, ("", ""))
+        left_label = "PLAY:" if state.startswith("STRING") else "GESTURE:"
         x = pad
-        o.text(x, cy, "GESTURE:", size=m.px(10), kind="label", fill=ui.TEXT,
+        o.text(x, cy, left_label, size=m.px(10), kind="label", fill=ui.TEXT,
                alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.9))
-        x += o.text_width("GESTURE:", size=m.px(10), kind="label",
+        x += o.text_width(left_label, size=m.px(10), kind="label",
                           tracking=m.px(0.9)) + m.px(7)
         o.text(x, cy, left, size=m.px(11), kind="body", fill=ui.TEXT,
                alpha=ui.A_MUTED, anchor="lm")
@@ -306,6 +328,180 @@ def draw_note_label(img, note: str, cx: int, cy: int, color: tuple):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+#  String-ball game
+# ══════════════════════════════════════════════════════════════════════════════
+_ball_hud_cache = ui.TileCache()
+
+
+def draw_stringball(img, game, preview, W: int, H: int,
+                    hover_uid=None, erase_point=None, erase_radius: float = 0.0,
+                    erasing: bool = False, spawn_dragging: bool = False,
+                    grabbed_endpoints=None, pluck_model: str = ""):
+    """Strings, balls, sparks and the score panel, shared by S and B.
+
+    ``preview`` may be one in-progress stroke ``((ax, ay), (bx, by))`` or a
+    list of them (B lets both hands draw at once). ``hover_uid`` is the string
+    the erasing hand would delete right now; it gets a white outline while
+    hovering and a red one while the pinch is held, so deleting is not a blind
+    action.
+    """
+    grabbed_endpoints = grabbed_endpoints or set()
+    # ── strings ─────────────────────────────────────────────────────────────
+    hover_colour = WARM_RED if erasing else NEAR_WHITE
+    for string in game.strings:
+        ax, ay = int(string.a[0]), int(string.a[1])
+        bx, by = int(string.b[0]), int(string.b[1])
+        colour = _PITCH_COLOURS[string.pitch_class % len(_PITCH_COLOURS)]
+        glow = tuple(int(c * 0.28) for c in colour)
+        thickness = max(2, int(string.thickness))
+        if string.uid == hover_uid:
+            cv2.line(img, (ax, ay), (bx, by), hover_colour,
+                     thickness + 7, cv2.LINE_AA)
+        if string.flash > 0.0:
+            # Plucked strings flare white before settling back to their colour.
+            flare = min(1.0, string.flash / 0.25)
+            cv2.line(img, (ax, ay), (bx, by), NEAR_WHITE,
+                     thickness + 3 + int(4 * flare), cv2.LINE_AA)
+        cv2.line(img, (ax, ay), (bx, by), glow, thickness + 6, cv2.LINE_AA)
+        cv2.line(img, (ax, ay), (bx, by), colour, thickness, cv2.LINE_AA)
+        if string.flash > 0.0:
+            # A short standing-wave wobble, pinned at both ends.  This is what
+            # reads as "the string is still moving" after a pluck.
+            dx, dy = bx - ax, by - ay
+            length = math.hypot(dx, dy)
+            if length > 1e-6:
+                nx, ny = -dy / length, dx / length
+                flare = min(1.0, string.flash / 0.25)
+                phase = time.time() * 36.0
+                points = []
+                for i in range(25):
+                    t = i / 24.0
+                    offset = (math.sin(t * math.pi * 4.0 + phase)
+                              * math.sin(t * math.pi) * (6.0 + 8.0 * flare))
+                    points.append((int(ax + t * dx + nx * offset),
+                                   int(ay + t * dy + ny * offset)))
+                cv2.polylines(img, [np.array(points, dtype=np.int32)], False,
+                              NEAR_WHITE, max(2, thickness), cv2.LINE_AA)
+        for end, (px, py) in (("a", (ax, ay)), ("b", (bx, by))):
+            cv2.circle(img, (px, py), 5, colour, -1, cv2.LINE_AA)
+            cv2.circle(img, (px, py), 2, NEAR_WHITE, -1, cv2.LINE_AA)
+            if (string.uid, end) in grabbed_endpoints:
+                cv2.circle(img, (px, py), 12, NEAR_WHITE, 2, cv2.LINE_AA)
+        if string.uid == hover_uid:
+            mx, my = string.midpoint
+            cv2.circle(img, (int(mx), int(my)), 9, hover_colour, 1, cv2.LINE_AA)
+
+    if erase_point is not None:
+        ex, ey = int(erase_point[0]), int(erase_point[1])
+        radius = max(10, int(erase_radius))
+        cv2.circle(img, (ex, ey), radius, hover_colour, 1, cv2.LINE_AA)
+        cv2.line(img, (ex - 5, ey), (ex + 5, ey), hover_colour, 1, cv2.LINE_AA)
+        cv2.line(img, (ex, ey - 5), (ex, ey + 5), hover_colour, 1, cv2.LINE_AA)
+
+    if preview is None or not preview:
+        previews = ()
+    elif not isinstance(preview[0][0], (tuple, list)):
+        previews = (preview,)                 # one stroke, not a list of them
+    else:
+        previews = tuple(preview)
+    for stroke in previews:
+        (ax, ay), (bx, by) = stroke
+        cv2.line(img, (int(ax), int(ay)), (int(bx), int(by)),
+                 _ACCENT_BGR, 2, cv2.LINE_AA)
+        cv2.circle(img, (int(ax), int(ay)), 5, _ACCENT_BGR, 1, cv2.LINE_AA)
+
+    # ── drop point (pinch it to drag) ───────────────────────────────────────
+    if game.balls_enabled and game.spawn_point is not None:
+        sx, sy = int(game.spawn_point[0]), int(game.spawn_point[1])
+        marker = _ACCENT_BGR if spawn_dragging else NEAR_WHITE
+        cv2.line(img, (sx - 14, sy), (sx + 14, sy), marker, 1, cv2.LINE_AA)
+        cv2.line(img, (sx, sy - 14), (sx, sy + 14), marker, 1, cv2.LINE_AA)
+        cv2.circle(img, (sx, sy), 5, marker, 1, cv2.LINE_AA)
+        if spawn_dragging:
+            cv2.circle(img, (sx, sy), 12, marker, 1, cv2.LINE_AA)
+
+    # ── balls and trails ────────────────────────────────────────────────────
+    for ball in game.balls:
+        ball_colour = (NEON_PINK if ball.pitch_class is None
+                       else _PITCH_COLOURS[ball.pitch_class % len(_PITCH_COLOURS)])
+        n = len(ball.trail)
+        for i, (tx, ty) in enumerate(ball.trail):
+            radius = max(1, int(2 + 5 * i / max(1, n - 1)))
+            cv2.circle(img, (int(tx), int(ty)), radius, _ACCENT_BGR, -1,
+                       cv2.LINE_AA)
+        bx = int(ball.x)
+        by = int(ball.y)
+        r = max(4, int(ball.radius))
+        cv2.circle(img, (bx, by), r + 3, NEAR_WHITE, 1, cv2.LINE_AA)
+        if ball.flash > 0.0:
+            cv2.circle(img, (bx, by), r + 7, NEAR_WHITE, 2, cv2.LINE_AA)
+        cv2.circle(img, (bx, by), r, ball_colour, -1, cv2.LINE_AA)
+        cv2.circle(img, (bx - max(2, r // 3), by - max(2, r // 3)),
+                   max(2, r // 4), (255, 255, 255), -1, cv2.LINE_AA)
+
+    # ── hit ripples ─────────────────────────────────────────────────────────
+    for ripple in game.ripples:
+        t = min(1.0, ripple.age / max(1e-6, ripple.life))
+        radius = int(8 + 46 * t)
+        cv2.circle(img, (int(ripple.x), int(ripple.y)), radius,
+                   NEON_CYAN, max(1, int(3 * (1.0 - t))), cv2.LINE_AA)
+
+    # ── sparks: string colour with a warm core ──────────────────────────────
+    for i, spark in enumerate(game.sparks):
+        t = min(1.0, spark.age / max(1e-6, spark.life))
+        colour = _PITCH_COLOURS[spark.pitch_class % len(_PITCH_COLOURS)]
+        if i % 3 == 0:
+            colour = (40, 170, 255)       # warm ember
+        faded = tuple(int(c * (1.0 - 0.75 * t)) for c in colour)
+        x, y = int(spark.x), int(spark.y)
+        cv2.line(img, (x, y),
+                 (int(spark.x - spark.vx * 0.018),
+                  int(spark.y - spark.vy * 0.018)),
+                 faded, max(1, int(2 * (1.0 - t))), cv2.LINE_AA)
+        cv2.circle(img, (x, y), max(1, int(2.5 * (1.0 - t))), faded, -1,
+                   cv2.LINE_AA)
+
+    # ── score panel ─────────────────────────────────────────────────────────
+    m = ui.metrics(H)
+    pw, ph = m.px(220), m.px(100)
+    speed_key = round(game.fall_speed, 1)
+    key = (H, game.score, game.combo, game.best_combo, len(game.strings),
+           speed_key, len(game.balls), game.balls_enabled, pluck_model)
+    cached = _ball_hud_cache.get(key)
+    if cached is None:
+        o = ui.Overlay(pw, ph)
+        o.panel(0, 0, pw, ph, radius=m.px(14), fill=ui.SURFACE, alpha=210,
+                border=ui.BORDER, border_alpha=ui.A_HAIR)
+        o.text(m.px(16), m.px(16), "SCORE", size=m.px(9), kind="label",
+               fill=ui.FAINT, alpha=ui.A_FAINT, anchor="lm",
+               tracking=m.px(1.0))
+        o.text(m.px(16), m.px(42), str(game.score), size=m.px(26),
+               kind="mono_bold", fill=ui.TEXT, anchor="lm")
+        o.text(m.px(116), m.px(16), "COMBO", size=m.px(9), kind="label",
+               fill=ui.FAINT, alpha=ui.A_FAINT, anchor="lm",
+               tracking=m.px(1.0))
+        o.text(m.px(116), m.px(42), f"x{game.combo}", size=m.px(22),
+               kind="mono_bold", fill=ui.ACCENT, anchor="lm")
+        o.text(pw - m.px(16), m.px(16), f"BEST x{game.best_combo}",
+               size=m.px(9), kind="label", fill=ui.FAINT,
+               alpha=ui.A_FAINT, anchor="rm", tracking=m.px(0.7))
+        o.text(pw - m.px(16), m.px(42), f"{len(game.strings)} STRINGS",
+               size=m.px(10), kind="label", fill=ui.MUTED, anchor="rm",
+               tracking=m.px(0.6))
+        if game.balls_enabled:
+            detail = f"SPEED {speed_key:.1f}x  ·  {len(game.balls)} BALLS"
+        else:
+            detail = "FREE PLAY"
+        voice = _VOICE_SHORT.get(pluck_model, (pluck_model or "")[:7].upper())
+        footer = f"{voice}  ·  {detail}" if voice else detail
+        o.text(m.px(16), m.px(78), footer,
+               size=m.px(9), kind="label", fill=ui.FAINT,
+               alpha=ui.A_FAINT, anchor="lm", tracking=m.px(0.8))
+        cached = _ball_hud_cache.put(key, o.rasterize())
+    ui.blit_array(img, cached, W - pw - m.px(20), m.px(20))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 #  Hold panel
 # ══════════════════════════════════════════════════════════════════════════════
 _hold_chrome_cache = ui.TileCache()
@@ -323,7 +519,7 @@ def _shape_caption(value: float) -> str:
     pair is what makes a morph knob playable: you can see you are three
     quarters of the way from triangle into sawtooth without stopping to listen.
     """
-    from synth import WAVE_RAMP
+    from .synth import WAVE_RAMP
 
     pos = max(0.0, min(1.0, float(value))) * (len(WAVE_RAMP) - 1)
     low = int(pos)

@@ -41,6 +41,22 @@ _DEFAULTS: dict = {
         "drive_max": 12.0,
         "midi_port": None,
     },
+    "stringball": {
+        "gravity": 900.0, "restitution": 0.72, "ball_radius": 12.0,
+        "max_strings": 12, "min_length": 50.0,
+        "root_note": "A3", "scale": "pentatonic_major",
+        "lo_hz": 130.81, "hi_hz": 1046.50,
+        "hit_cooldown": 0.08, "min_impact": 80.0, "pluck_min_speed": 100.0,
+        "pluck_radius": 18.0, "endpoint_grab_radius": 44.0,
+        "spawn_x": 0.5, "spawn_y": 0.08, "spawn_jitter": 0.0,
+        "spawn_interval": 2.0, "max_balls": 5, "fall_speed": 0.75,
+        "spawn_grab_radius": 60.0,
+        "pluck_decay": 0.9, "pluck_brightness": 0.65,
+        "pluck_model": "xylophone", "max_voices": 8,
+        "draw_close": 0.55, "draw_open": 0.85,
+        "erase_close": 0.70, "erase_open": 1.00, "erase_radius": 64.0,
+        "substep": 0.0041666667, "max_substeps": 12,
+    },
     "knob": {
         "turns_for_full_range": 0.5, "dead_zone_radians": 0.012,
         "pinch_close_below": 0.60, "pinch_open_above": 0.90,
@@ -178,6 +194,41 @@ FILTER_MIN_HZ     = float(_cfg["audio"]["filter_min_hz"])
 FILTER_MAX_HZ     = float(_cfg["audio"]["filter_max_hz"])
 DRIVE_MAX         = float(_cfg["audio"]["drive_max"])
 MIDI_PORT         = _cfg["audio"]["midi_port"]
+
+# -- String-ball game ---------------------------------------------------------
+STRINGBALL_GRAVITY      = float(_cfg["stringball"]["gravity"])
+STRINGBALL_RESTITUTION  = float(_cfg["stringball"]["restitution"])
+STRINGBALL_BALL_RADIUS  = float(_cfg["stringball"]["ball_radius"])
+STRINGBALL_MAX_STRINGS  = int(_cfg["stringball"]["max_strings"])
+STRINGBALL_MIN_LENGTH   = float(_cfg["stringball"]["min_length"])
+STRINGBALL_ROOT_NOTE    = str(_cfg["stringball"]["root_note"])
+STRINGBALL_SCALE        = str(_cfg["stringball"]["scale"])
+STRINGBALL_LO_HZ        = float(_cfg["stringball"]["lo_hz"])
+STRINGBALL_HI_HZ        = float(_cfg["stringball"]["hi_hz"])
+STRINGBALL_HIT_COOLDOWN = float(_cfg["stringball"]["hit_cooldown"])
+STRINGBALL_MIN_IMPACT   = float(_cfg["stringball"]["min_impact"])
+STRINGBALL_PLUCK_MIN_SPEED = float(_cfg["stringball"]["pluck_min_speed"])
+STRINGBALL_PLUCK_RADIUS = float(_cfg["stringball"]["pluck_radius"])
+STRINGBALL_ENDPOINT_GRAB_RADIUS = float(
+    _cfg["stringball"]["endpoint_grab_radius"])
+STRINGBALL_SPAWN_X      = float(_cfg["stringball"]["spawn_x"])
+STRINGBALL_SPAWN_Y      = float(_cfg["stringball"]["spawn_y"])
+STRINGBALL_SPAWN_JITTER = float(_cfg["stringball"]["spawn_jitter"])
+STRINGBALL_SPAWN_INTERVAL = float(_cfg["stringball"]["spawn_interval"])
+STRINGBALL_MAX_BALLS    = int(_cfg["stringball"]["max_balls"])
+STRINGBALL_FALL_SPEED   = float(_cfg["stringball"]["fall_speed"])
+STRINGBALL_SPAWN_GRAB_RADIUS = float(_cfg["stringball"]["spawn_grab_radius"])
+STRINGBALL_PLUCK_DECAY  = float(_cfg["stringball"]["pluck_decay"])
+STRINGBALL_PLUCK_BRIGHTNESS = float(_cfg["stringball"]["pluck_brightness"])
+STRINGBALL_PLUCK_MODEL = str(_cfg["stringball"]["pluck_model"])
+STRINGBALL_MAX_VOICES   = int(_cfg["stringball"]["max_voices"])
+STRINGBALL_DRAW_CLOSE   = float(_cfg["stringball"]["draw_close"])
+STRINGBALL_DRAW_OPEN    = float(_cfg["stringball"]["draw_open"])
+STRINGBALL_ERASE_CLOSE  = float(_cfg["stringball"]["erase_close"])
+STRINGBALL_ERASE_OPEN   = float(_cfg["stringball"]["erase_open"])
+STRINGBALL_ERASE_RADIUS = float(_cfg["stringball"]["erase_radius"])
+STRINGBALL_SUBSTEP      = float(_cfg["stringball"]["substep"])
+STRINGBALL_MAX_SUBSTEPS = int(_cfg["stringball"]["max_substeps"])
 
 # -- Rotary hand knob ---------------------------------------------------------
 KNOB_TURNS_FULL_RANGE = float(_cfg["knob"]["turns_for_full_range"])
